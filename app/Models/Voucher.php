@@ -29,11 +29,13 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $redeemed_at
  * @property string|null $redeemed_msisdn
  * @property string|null $telkomsel_trace_id
+ * @property string|null $deactivation_reason
+ * @property Carbon|null $deactivated_at
  * @property int|null $created_by
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-#[Fillable(['product_id', 'serial_number', 'hrn', 'status', 'validity', 'expired_date', 'region', 'city_id', 'telkomsel_check_response', 'reserved_at', 'redeemed_at', 'redeemed_msisdn', 'telkomsel_trace_id', 'created_by'])]
+#[Fillable(['product_id', 'serial_number', 'hrn', 'status', 'validity', 'expired_date', 'region', 'city_id', 'telkomsel_check_response', 'reserved_at', 'redeemed_at', 'redeemed_msisdn', 'telkomsel_trace_id', 'deactivation_reason', 'deactivated_at', 'created_by'])]
 #[Hidden(['hrn'])]
 class Voucher extends Model
 {
@@ -59,6 +61,7 @@ class Voucher extends Model
             'telkomsel_check_response' => 'array',
             'reserved_at' => 'datetime',
             'redeemed_at' => 'datetime',
+            'deactivated_at' => 'datetime',
         ];
     }
 

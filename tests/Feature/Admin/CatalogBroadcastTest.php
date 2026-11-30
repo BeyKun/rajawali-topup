@@ -40,7 +40,11 @@ class CatalogBroadcastTest extends TestCase
 
         $this->actingAs($admin)
             ->put(route('admin.products.update', $product), [
-                'sell_price' => 27000,
+                'name' => $product->name,
+                'quota_description' => $product->quota_description,
+                'validity_days' => $product->validity_days,
+                'hpp_price' => 27000,
+                'margin_percentage' => 2,
                 'is_active' => true,
                 'sort_order' => 1,
             ])

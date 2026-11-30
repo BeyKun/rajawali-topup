@@ -57,7 +57,23 @@ test('order index filters by payment status', function () {
         );
 });
 
-test('order detail page renders without exposing the hrn', function () {
+test('order detail page renders full customer outlet and refund info without exposing the hrn', function () {
+    $customer = User::factory()->customer()->create([
+        'name' => 'Budi Pemilik',
+        'phone' => '6281234567899',
+    ]);
+    $profile = completeOutletProfile($customer);
+    $profile->update([
+        'outlet_id' => 'OUT-DETAIL-01',
+        'outlet_name' => 'Konter Detail',
+        'whatsapp' => '6281234567899',
+        'address' => 'Jl. Sudirman No. 88',
+        'refund_type' => 'bank',
+        'refund_provider' => 'BCA',
+        'refund_account_number' => '8877665544',
+        'refund_account_name' => 'Budi Pemilik',
+    ]);
+
     $voucher = Voucher::factory()->create([
         'product_id' => $this->product->id,
         'serial_number' => '300338120354',
@@ -65,6 +81,7 @@ test('order detail page renders without exposing the hrn', function () {
     ]);
 
     $order = Order::factory()->create([
+        'user_id' => $customer->id,
         'product_id' => $this->product->id,
         'voucher_id' => $voucher->id,
         'payment_status' => PaymentStatus::Paid,
@@ -76,6 +93,16 @@ test('order detail page renders without exposing the hrn', function () {
         ->assertInertia(fn (AssertableInertia $page) => $page
             ->component('admin/orders/Show')
             ->where('order.voucher_serial_number', '300338120354')
+            ->where('order.user.name', 'Budi Pemilik')
+            ->where('order.user.phone', '6281234567899')
+            ->where('order.user.outlet_id', 'OUT-DETAIL-01')
+            ->where('order.user.outlet_name', 'Konter Detail')
+            ->where('order.user.whatsapp', '6281234567899')
+            ->where('order.user.address', 'Jl. Sudirman No. 88')
+            ->where('order.user.refund_type', 'bank')
+            ->where('order.user.refund_provider', 'BCA')
+            ->where('order.user.refund_account_number', '8877665544')
+            ->where('order.user.refund_account_name', 'Budi Pemilik')
             ->missing('order.hrn')
         );
 });

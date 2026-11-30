@@ -6,7 +6,10 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
-    config(['telkomsel.mock' => true]);
+    config([
+        'telkomsel.mock' => true,
+        'telkomsel.gateway_url' => '',
+    ]);
 });
 
 test('check voucher returns a valid normalized response in mock mode', function () {

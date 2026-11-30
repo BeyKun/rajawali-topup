@@ -137,11 +137,13 @@ it('dispatches bulk store job with the extracted 5 vouchers from sample image', 
         ],
     ];
 
+    $product = \App\Models\Product::factory()->create(['is_active' => true]);
+
     $response = $this->actingAs($admin)
         ->post(route('admin.vouchers.bulk.store'), [
+            'product_id' => $product->id,
             'city_ids' => [$city->id],
             'rows' => $extractedRows,
-            'margin_percentage' => 0,
         ]);
 
     $response->assertRedirect(route('admin.vouchers.bulk'));

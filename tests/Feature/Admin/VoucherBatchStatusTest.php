@@ -2,6 +2,7 @@
 
 use App\Jobs\ValidateVoucherBatchJob;
 use App\Models\City;
+use App\Models\Product;
 use App\Models\Province;
 use App\Models\User;
 use App\Models\Voucher;
@@ -11,6 +12,7 @@ beforeEach(function () {
     $this->withoutVite();
     config(['telkomsel.mock' => true]);
     $this->admin = User::factory()->admin()->create();
+    $this->product = Product::factory()->create(['is_active' => true]);
     $province = Province::create(['code' => '11', 'name' => 'Aceh']);
     $this->city = City::create(['province_id' => $province->id, 'province_code' => '11', 'code' => '11.01', 'name' => 'Aceh Selatan']);
 });
@@ -18,12 +20,12 @@ beforeEach(function () {
 test('bulk store creates batch in cache and returns batch_id in json response', function () {
     $response = $this->actingAs($this->admin)
         ->postJson(route('admin.vouchers.bulk.store'), [
+            'product_id' => $this->product->id,
             'city_ids' => [$this->city->id],
             'rows' => [
                 [
                     'serial_number' => '300338120354',
                     'hrn' => '71125613431848001',
-                    'sell_price' => 25000,
                 ],
             ],
         ]);

@@ -90,12 +90,35 @@ test('catalog index searches by name and quota', function () {
         );
 });
 
-test('an operator can update the sell price, status and sort order', function () {
-    $product = catalogRow(available: 1, attributes: ['sell_price' => 25000, 'is_active' => true, 'sort_order' => 0]);
+test('a super admin can create and update a catalog package with automatic margin calculation', function () {
+    $this->actingAs($this->admin)
+        ->post('/admin/products', [
+            'name' => 'Telkomsel 10GB 7 Hari',
+            'quota_description' => '10 GB Kuota Utama 7 Hari',
+            'validity_days' => 7,
+            'region' => 'Nasional',
+            'hpp_price' => 25000,
+            'margin_percentage' => 2,
+            'is_active' => true,
+            'sort_order' => 1,
+        ])
+        ->assertRedirect();
+
+    $product = Product::query()->where('name', 'Telkomsel 10GB 7 Hari')->sole();
+
+    expect((float) $product->hpp_price)->toBe(25000.0)
+        ->and((float) $product->sell_price)->toBe(25500.0)
+        ->and($product->validity_days)->toBe(7)
+        ->and($product->is_active)->toBeTrue();
 
     $this->actingAs($this->admin)
         ->put("/admin/products/{$product->id}", [
-            'sell_price' => 30000,
+            'name' => 'Telkomsel 12GB 7 Hari',
+            'quota_description' => '12 GB Kuota Utama 7 Hari',
+            'validity_days' => 7,
+            'region' => 'Nasional',
+            'hpp_price' => 30000,
+            'margin_percentage' => 5,
             'is_active' => false,
             'sort_order' => 5,
         ])
@@ -103,9 +126,34 @@ test('an operator can update the sell price, status and sort order', function ()
 
     $product->refresh();
 
-    expect((float) $product->sell_price)->toBe(30000.0)
+    expect($product->name)->toBe('Telkomsel 12GB 7 Hari')
+        ->and((float) $product->hpp_price)->toBe(30000.0)
+        ->and((float) $product->sell_price)->toBe(31500.0)
         ->and($product->is_active)->toBeFalse()
         ->and($product->sort_order)->toBe(5);
+});
+
+test('non-super-admin users cannot create or edit catalog packages', function () {
+    $province = Province::create(['code' => '12', 'name' => 'Sumatera Utara']);
+    $city = City::create(['province_id' => $province->id, 'province_code' => '12', 'code' => '12.01', 'name' => 'Medan']);
+    $kabAdmin = User::factory()->kabupatenAdmin($province->id, $city->id)->create();
+    $operator = User::factory()->operator()->create();
+    $product = Product::factory()->create();
+
+    $payload = [
+        'name' => 'Paket Uji',
+        'quota_description' => '5 GB',
+        'validity_days' => 5,
+        'hpp_price' => 20000,
+        'margin_percentage' => 2,
+        'is_active' => true,
+        'sort_order' => 0,
+    ];
+
+    $this->actingAs($kabAdmin)->post('/admin/products', $payload)->assertForbidden();
+    $this->actingAs($kabAdmin)->put("/admin/products/{$product->id}", $payload)->assertForbidden();
+    $this->actingAs($operator)->post('/admin/products', $payload)->assertForbidden();
+    $this->actingAs($operator)->put("/admin/products/{$product->id}", $payload)->assertForbidden();
 });
 
 test('updating a package validates its payload', function () {
@@ -113,11 +161,14 @@ test('updating a package validates its payload', function () {
 
     $this->actingAs($this->admin)
         ->put("/admin/products/{$product->id}", [
-            'sell_price' => -1,
+            'name' => '',
+            'quota_description' => '',
+            'validity_days' => 0,
+            'hpp_price' => -1,
             'is_active' => true,
             'sort_order' => 0,
         ])
-        ->assertSessionHasErrors('sell_price');
+        ->assertSessionHasErrors(['name', 'quota_description', 'validity_days', 'hpp_price']);
 });
 
 test('a non-admin cannot access the catalog admin screen', function () {

@@ -75,6 +75,9 @@ Route::prefix('v1')->group(function (): void {
         Route::put('profile', [OutletProfileController::class, 'update'])
             ->name('api.v1.profile.update');
 
+        Route::put('profile/refund', [OutletProfileController::class, 'updateRefund'])
+            ->name('api.v1.profile.refund');
+
         Route::put('profile/password', [OutletProfileController::class, 'changePassword'])
             ->name('api.v1.profile.password');
 

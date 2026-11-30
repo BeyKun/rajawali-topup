@@ -11,3 +11,7 @@ Artisan::command('inspire', function () {
 Schedule::command('orders:release-expired')
     ->everyMinute()
     ->withoutOverlapping();
+
+Schedule::command('vouchers:cleanse')
+    ->hourly()
+    ->withoutOverlapping();

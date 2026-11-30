@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\ChangePasswordRequest;
 use App\Http\Requests\Api\UpdateOutletProfileRequest;
+use App\Http\Requests\Api\UpdateRefundMethodRequest;
 use App\Models\OutletProfile;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -61,6 +62,32 @@ class OutletProfileController extends Controller
     }
 
     /**
+     * Save or update only the authenticated outlet's refund destination.
+     */
+    public function updateRefund(UpdateRefundMethodRequest $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $profile = $user->outletProfile;
+
+        if ($profile === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Lengkapi profil outlet terlebih dahulu sebelum mengatur metode refund.',
+            ], 422);
+        }
+
+        $profile->update($request->validated());
+        $profile->refresh();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Metode refund berhasil disimpan.',
+            'data' => $this->present($profile, $user),
+        ]);
+    }
+
+    /**
      * Shape an outlet profile (or lack thereof) for the mobile client.
      *
      * @return array<string, mixed>
@@ -70,6 +97,8 @@ class OutletProfileController extends Controller
         if ($profile === null) {
             return [
                 'profile_completed' => false,
+                'outlet_completed' => false,
+                'refund_completed' => false,
                 'outlet_id' => null,
                 'outlet_name' => null,
                 'whatsapp' => null,
@@ -82,13 +111,20 @@ class OutletProfileController extends Controller
                 'village_id' => null,
                 'village' => null,
                 'address' => null,
+                'refund_type' => null,
+                'refund_provider' => null,
+                'refund_account_number' => null,
+                'refund_account_name' => null,
             ];
         }
 
         $profile->loadMissing(['province', 'city', 'district', 'village']);
+        $refundCompleted = $profile->hasRefundMethod();
 
         return [
-            'profile_completed' => true,
+            'profile_completed' => $refundCompleted,
+            'outlet_completed' => true,
+            'refund_completed' => $refundCompleted,
             'outlet_id' => $profile->outlet_id,
             'outlet_name' => $profile->outlet_name,
             'whatsapp' => $profile->whatsapp,
@@ -101,6 +137,10 @@ class OutletProfileController extends Controller
             'village_id' => $profile->village_id,
             'village' => $profile->village?->name,
             'address' => $profile->address,
+            'refund_type' => $profile->refund_type?->value,
+            'refund_provider' => $profile->refund_provider,
+            'refund_account_number' => $profile->refund_account_number,
+            'refund_account_name' => $profile->refund_account_name,
         ];
     }
 

@@ -102,5 +102,9 @@ function completeOutletProfile(User $user, ?City $city = null): OutletProfile
         'district_id' => $district->id,
         'village_id' => $village->id,
         'address' => 'Jl. Merdeka '.$counter,
+        'refund_type' => 'ewallet',
+        'refund_provider' => 'Dana',
+        'refund_account_number' => '08120000'.$counter,
+        'refund_account_name' => 'Pemilik '.$counter,
     ]);
 }

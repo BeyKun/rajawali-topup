@@ -85,6 +85,7 @@ const statusOptions: VoucherStatus[] = [
     'REDEEMED',
     'EXPIRED',
     'FAILED',
+    'INACTIVE',
 ];
 
 const filterState = reactive({
@@ -115,7 +116,6 @@ function destroy(voucher: AdminVoucher): void {
 
 const editingVoucher = ref<AdminVoucher | null>(null);
 const showEditDialog = ref(false);
-const selectedProductOption = ref('manual');
 const isProductSelectOpen = ref(false);
 const productSelectRef = ref<HTMLElement | null>(null);
 const productSearchInputRef = ref<HTMLInputElement | null>(null);
@@ -135,29 +135,16 @@ function toggleProductSelect(): void {
     }
 }
 
-function onProductOptionChange(val: string): void {
-    selectedProductOption.value = val;
-    if (val !== 'manual') {
-        const product = props.products?.find((p) => String(p.id) === val);
-        if (product) {
-            editForm.product_id = product.id;
-            editForm.title = product.name;
-            editForm.description = product.quota_description;
-        }
-    } else {
-        editForm.product_id = null;
-    }
-}
-
-function selectProductOption(val: string): void {
-    onProductOptionChange(val);
+function selectProductOption(product: ProductCatalogOption): void {
+    editForm.product_id = product.id;
+    editForm.clearErrors('product_id');
     isProductSelectOpen.value = false;
 }
 
 function formatProductLabel(product: ProductCatalogOption): string {
-    const desc = product.quota_description ? ` — ${product.quota_description}` : '';
-    const full = `${product.name}${desc}`;
-    return full.length > 55 ? `${full.slice(0, 52)}...` : full;
+    const price = product.sell_price !== undefined ? ` (${formatRupiah(product.sell_price)})` : '';
+    const full = `${product.name}${price}`;
+    return full.length > 60 ? `${full.slice(0, 57)}...` : full;
 }
 
 const filteredProducts = computed(() => {
@@ -173,25 +160,15 @@ const filteredProducts = computed(() => {
     });
 });
 
-const selectedProductDisplayLabel = computed(() => {
-    if (selectedProductOption.value === 'manual') {
-        return 'Edit Manual';
-    }
-    const product = props.products?.find((p) => String(p.id) === selectedProductOption.value);
-    if (product) {
-        return formatProductLabel(product);
-    }
-    return 'Pilih Paket atau Edit Manual';
+const selectedEditProduct = computed(() => {
+    if (editForm.product_id === null) return null;
+    return (props.products || []).find((p) => p.id === editForm.product_id) ?? null;
 });
 
 const editForm = useForm({
     product_id: null as number | null,
-    title: '',
-    description: '',
     serial_number: '',
     hrn: '',
-    sell_price: '',
-    margin_percentage: '2',
     status: 'AVAILABLE' as VoucherStatus,
     city_ids: [] as number[],
 });
@@ -204,30 +181,9 @@ function openEdit(voucher: AdminVoucher): void {
     editForm.clearErrors();
     isProductSelectOpen.value = false;
     productSearchQuery.value = '';
-    const currentTitle = voucher.title ?? voucher.product_name ?? '';
-    const currentDesc = voucher.description ?? '';
-    editForm.title = currentTitle;
-    editForm.description = currentDesc;
-
-    const matchedProduct =
-        (voucher.product_id != null
-            ? props.products?.find((p) => p.id === voucher.product_id)
-            : undefined) ??
-        props.products?.find(
-            (p) => p.name === currentTitle && p.quota_description === currentDesc,
-        );
-    if (matchedProduct) {
-        selectedProductOption.value = String(matchedProduct.id);
-        editForm.product_id = matchedProduct.id;
-    } else {
-        selectedProductOption.value = 'manual';
-        editForm.product_id = null;
-    }
-
+    editForm.product_id = voucher.product_id ?? null;
     editForm.serial_number = formatSerialNumber(voucher.serial_number);
     editForm.hrn = '';
-    editForm.sell_price = voucher.hpp_price != null ? String(voucher.hpp_price) : (voucher.sell_price != null ? String(voucher.sell_price) : '');
-    editForm.margin_percentage = voucher.margin_percentage != null ? String(voucher.margin_percentage) : '2';
     editForm.status = voucher.status;
     editForm.city_ids = voucher.city_ids ? [...voucher.city_ids] : [];
     checkError.value = null;
@@ -245,33 +201,6 @@ function onEditHrnInput(event: Event): void {
     handleFormattedInput(event, formatHrn, (val) => {
         editForm.hrn = val;
     });
-}
-
-const calculatedFinalPrice = computed(() => {
-    const base = Math.max(0, parseFloat(String(editForm.sell_price)) || 0);
-    const margin = Math.max(0, parseFloat(String(editForm.margin_percentage)) || 0);
-    return Math.round(base * (1 + margin / 100));
-});
-
-const formattedFinalPrice = computed(() => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-    }).format(calculatedFinalPrice.value);
-});
-
-function onMarginInput(event: Event): void {
-    const target = event.target as HTMLInputElement;
-    let val = target.value;
-    if (val.includes('-')) {
-        val = val.replace(/-/g, '');
-        editForm.margin_percentage = val;
-    }
-    if (parseFloat(val) < 0) {
-        editForm.margin_percentage = '0';
-    }
 }
 
 const checkRequest = useHttp<{ serial_number: string }, VoucherCheckResult>({
@@ -297,13 +226,6 @@ async function checkSerial(): Promise<void> {
 
         if (!result.is_valid) {
             checkError.value = result.status_message;
-        } else {
-            if (!editForm.title && result.name) {
-                editForm.title = result.name;
-            }
-            if (!editForm.description && result.description) {
-                editForm.description = result.description;
-            }
         }
     } catch {
         checkError.value = 'Gagal menghubungi server. Silakan coba lagi.';
@@ -313,9 +235,8 @@ async function checkSerial(): Promise<void> {
 function submitEdit(): void {
     if (!editingVoucher.value) return;
 
-    const price = Number(editForm.sell_price);
-    if (isNaN(price) || price <= 0) {
-        editForm.setError('sell_price', 'Harga voucher tidak boleh 0 atau kurang.');
+    if (!editForm.product_id) {
+        editForm.setError('product_id', 'Katalog paket wajib dipilih.');
         return;
     }
 
@@ -326,9 +247,6 @@ function submitEdit(): void {
 
     editForm.transform((data) => ({
         ...data,
-        product_id: selectedProductOption.value !== 'manual' ? data.product_id : null,
-        title: data.title ? data.title.trim() : '',
-        description: data.description ? data.description.trim() : '',
         serial_number: cleanDigits(data.serial_number),
         hrn: cleanDigits(data.hrn),
     })).put(`/admin/vouchers/${editingVoucher.value.serial_number}`, {
@@ -364,7 +282,7 @@ function submitEdit(): void {
             </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <div
                 v-for="status in statusOptions"
                 :key="status"
@@ -471,7 +389,21 @@ function submitEdit(): void {
                             }}
                         </td>
                         <td class="px-4 py-3">
-                            <StatusBadge :status="voucher.status" />
+                            <div class="flex flex-col items-start gap-1">
+                                <StatusBadge :status="voucher.status" />
+                                <p
+                                    v-if="voucher.deactivation_reason"
+                                    class="max-w-52 text-[11px] leading-snug text-destructive"
+                                    :title="
+                                        voucher.deactivated_at
+                                            ? `Dinonaktifkan pada ${formatDateTime(voucher.deactivated_at)}: ${voucher.deactivation_reason}`
+                                            : voucher.deactivation_reason
+                                    "
+                                >
+                                    <AlertTriangle class="mr-1 inline size-3 shrink-0 align-text-top" />
+                                    {{ voucher.deactivation_reason }}
+                                </p>
+                            </div>
                         </td>
                         <td class="px-4 py-3 text-muted-foreground">
                             {{ voucher.region ?? '-' }}
@@ -505,7 +437,7 @@ function submitEdit(): void {
                                 >
                                     Terkunci
                                 </span>
-                                <Dialog v-if="voucher.status === 'AVAILABLE'">
+                                <Dialog v-if="voucher.status === 'AVAILABLE' || voucher.status === 'INACTIVE'">
                                     <DialogTrigger as-child>
                                         <Button
                                             variant="ghost"
@@ -568,14 +500,30 @@ function submitEdit(): void {
                         Edit Voucher
                     </DialogTitle>
                     <DialogDescription>
-                        Perbarui detail voucher, judul, deskripsi, harga jual, wilayah, atau status.
+                        Perbarui katalog paket, detail serial/HRN, wilayah, atau status voucher.
                     </DialogDescription>
                 </DialogHeader>
 
+                <div
+                    v-if="editingVoucher?.deactivation_reason"
+                    class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive"
+                >
+                    <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+                    <div>
+                        <p class="font-semibold">Voucher Dinonaktifkan</p>
+                        <p class="mt-0.5">{{ editingVoucher.deactivation_reason }}</p>
+                        <p v-if="editingVoucher.deactivated_at" class="mt-0.5 opacity-80">
+                            Waktu pengecekan: {{ formatDateTime(editingVoucher.deactivated_at) }}
+                        </p>
+                    </div>
+                </div>
+
                 <form class="space-y-4" @submit.prevent="submitEdit">
-                    <!-- Searchable Dropdown Pilihan Paket / Edit Manual -->
+                    <!-- Searchable Dropdown Katalog Paket (Wajib) -->
                     <div class="grid gap-2">
-                        <Label for="edit_product_select">Katalog Paket (Judul & Deskripsi)</Label>
+                        <Label for="edit_product_select">
+                            Katalog Paket <span class="text-destructive">*</span>
+                        </Label>
                         <div ref="productSelectRef" class="relative">
                             <button
                                 type="button"
@@ -584,19 +532,14 @@ function submitEdit(): void {
                                 @click="toggleProductSelect"
                             >
                                 <span
-                                    v-if="selectedProductOption === 'manual'"
-                                    class="flex min-w-0 items-center gap-2 font-medium text-primary"
-                                >
-                                    <Pencil class="size-4 shrink-0" />
-                                    <span class="truncate">Edit Manual</span>
-                                </span>
-                                <span
-                                    v-else
                                     class="min-w-0 truncate text-left"
-                                    :class="{ 'text-muted-foreground': !selectedProductOption }"
-                                    :title="editForm.title ? `${editForm.title} — ${editForm.description}` : ''"
+                                    :class="{ 'text-muted-foreground': !selectedEditProduct }"
                                 >
-                                    {{ selectedProductDisplayLabel }}
+                                    {{
+                                        selectedEditProduct
+                                            ? formatProductLabel(selectedEditProduct)
+                                            : 'Pilih katalog paket...'
+                                    }}
                                 </span>
                                 <ChevronDown
                                     class="size-4 shrink-0 opacity-50 transition-transform"
@@ -604,12 +547,10 @@ function submitEdit(): void {
                                 />
                             </button>
 
-                            <!-- Dropdown Menu / Popover -->
                             <div
                                 v-if="isProductSelectOpen"
                                 class="bg-popover text-popover-foreground absolute z-50 mt-1 max-h-72 w-full rounded-md border shadow-md outline-none animate-in fade-in-0 zoom-in-95"
                             >
-                                <!-- Search Input -->
                                 <div class="border-b p-2">
                                     <div class="relative flex items-center">
                                         <Search class="text-muted-foreground absolute left-2.5 size-4" />
@@ -631,27 +572,7 @@ function submitEdit(): void {
                                     </div>
                                 </div>
 
-                                <!-- Options List -->
                                 <div class="max-h-56 overflow-y-auto p-1 text-sm">
-                                    <!-- Option: Edit Manual (dengan Lucide icon Pencil) -->
-                                    <button
-                                        type="button"
-                                        class="hover:bg-accent hover:text-accent-foreground flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm font-medium text-primary"
-                                        @click="selectProductOption('manual')"
-                                    >
-                                        <div class="flex items-center gap-2">
-                                            <Pencil class="size-4 shrink-0 text-primary" />
-                                            <span>Edit Manual</span>
-                                        </div>
-                                        <Check
-                                            v-if="selectedProductOption === 'manual'"
-                                            class="size-4 shrink-0 text-primary"
-                                        />
-                                    </button>
-
-                                    <div class="my-1 border-t"></div>
-
-                                    <!-- List of filtered products -->
                                     <div
                                         v-if="filteredProducts.length === 0"
                                         class="py-4 text-center text-xs text-muted-foreground"
@@ -662,62 +583,43 @@ function submitEdit(): void {
                                         v-for="product in filteredProducts"
                                         :key="product.id"
                                         type="button"
-                                        class="hover:bg-accent hover:text-accent-foreground flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm"
-                                        :title="`${product.name} — ${product.quota_description}`"
-                                        @click="selectProductOption(String(product.id))"
+                                        class="hover:bg-accent hover:text-accent-foreground flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-2 text-left text-sm"
+                                        @click="selectProductOption(product)"
                                     >
-                                        <span class="min-w-0 flex-1 truncate">
-                                            {{ formatProductLabel(product) }}
-                                        </span>
+                                        <div class="min-w-0 flex-1">
+                                            <div class="truncate font-medium">
+                                                {{ product.name }}
+                                            </div>
+                                            <div class="truncate text-xs text-muted-foreground">
+                                                {{ product.quota_description }}
+                                                • {{ formatRupiah(product.sell_price ?? 0) }}
+                                            </div>
+                                        </div>
                                         <Check
-                                            v-if="selectedProductOption === String(product.id)"
+                                            v-if="editForm.product_id === product.id"
                                             class="size-4 shrink-0 text-primary"
                                         />
                                     </button>
                                 </div>
                             </div>
                         </div>
-                    </div>
+                        <InputError :message="editForm.errors.product_id" />
 
-                    <!-- Input manual judul & deskripsi: hanya muncul jika 'Edit Manual' dipilih -->
-                    <div
-                        v-if="selectedProductOption === 'manual'"
-                        class="space-y-4 rounded-lg border bg-muted/20 p-3.5"
-                    >
-                        <div class="grid gap-2">
-                            <Label for="edit_title">Judul Voucher</Label>
-                            <Input
-                                id="edit_title"
-                                v-model="editForm.title"
-                                placeholder="Contoh: Voucher Fisik Telkomsel - 1 Hari"
-                            />
-                            <InputError :message="editForm.errors.title" />
-                        </div>
-
-                        <div class="grid gap-2">
-                            <Label for="edit_description">Deskripsi Voucher</Label>
-                            <textarea
-                                id="edit_description"
-                                :value="editForm.description"
-                                rows="2"
-                                placeholder="Contoh: 4 GB & 3 GB Local Internet, 20 Menit Telepon"
-                                class="border-input focus-visible:ring-ring w-full rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:ring-2 focus-visible:outline-none"
-                                @input="editForm.description = ($event.target as HTMLTextAreaElement).value"
-                            ></textarea>
-                            <InputError :message="editForm.errors.description" />
-                        </div>
-                    </div>
-
-                    <!-- Ringkasan paket yang dipilih dari dropdown -->
-                    <div
-                        v-else
-                        class="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground"
-                    >
-                        <div class="font-medium text-foreground">
-                            {{ editForm.title || '-' }}
-                        </div>
-                        <div class="mt-0.5">
-                            {{ editForm.description || '-' }}
+                        <div
+                            v-if="selectedEditProduct"
+                            class="rounded-lg border bg-muted/30 p-3 text-xs space-y-1"
+                        >
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-medium text-foreground">
+                                    {{ selectedEditProduct.name }}
+                                </span>
+                                <span class="font-semibold text-emerald-600 dark:text-emerald-400">
+                                    {{ formatRupiah(selectedEditProduct.sell_price ?? 0) }}
+                                </span>
+                            </div>
+                            <div class="text-muted-foreground">
+                                {{ selectedEditProduct.quota_description || '-' }}
+                            </div>
                         </div>
                     </div>
 
@@ -774,50 +676,6 @@ function submitEdit(): void {
                         <InputError :message="editForm.errors.hrn" />
                         <p class="text-xs text-muted-foreground">
                             Kosongkan jika tidak ingin mengubah kode HRN yang tersimpan.
-                        </p>
-                    </div>
-
-                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div class="grid gap-2">
-                            <Label for="edit_sell_price">Harga (Rp)</Label>
-                            <Input
-                                id="edit_sell_price"
-                                v-model="editForm.sell_price"
-                                inputmode="numeric"
-                                placeholder="10000"
-                            />
-                            <InputError :message="editForm.errors.sell_price" />
-                        </div>
-
-                        <div class="grid gap-2">
-                            <Label for="edit_margin_percentage">Persentase Harga Jual (%)</Label>
-                            <div class="relative">
-                                <Input
-                                    id="edit_margin_percentage"
-                                    v-model="editForm.margin_percentage"
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    placeholder="2"
-                                    class="pr-8"
-                                    @keydown="(e: KeyboardEvent) => { if (e.key === '-' || e.key === 'e' || e.key === 'E') e.preventDefault(); }"
-                                    @input="onMarginInput"
-                                />
-                                <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">%</span>
-                            </div>
-                            <InputError :message="editForm.errors.margin_percentage" />
-                        </div>
-                    </div>
-
-                    <div v-if="Number(editForm.sell_price) > 0" class="rounded-lg border bg-muted/40 p-3 text-sm">
-                        <div class="flex items-center justify-between">
-                            <span class="text-muted-foreground">Harga Jual di Aplikasi Mobile:</span>
-                            <span class="text-base font-semibold text-emerald-600 dark:text-emerald-400">
-                                {{ formattedFinalPrice }}
-                            </span>
-                        </div>
-                        <p class="mt-0.5 text-xs text-muted-foreground">
-                            Kalkulasi: Rp {{ Number(editForm.sell_price).toLocaleString('id-ID') }} + {{ editForm.margin_percentage || 0 }}% margin
                         </p>
                     </div>
 

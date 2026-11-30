@@ -19,6 +19,8 @@ class UserResource extends JsonResource
     public function toArray(Request $request): array
     {
         $outlet = $this->outletProfile;
+        $outletCompleted = $outlet !== null;
+        $refundCompleted = $outlet !== null && $outlet->hasRefundMethod();
 
         return [
             'id' => $this->id,
@@ -26,7 +28,9 @@ class UserResource extends JsonResource
             'email' => $this->email,
             'phone' => $this->phone,
             'avatar_url' => $this->avatar_url,
-            'profile_completed' => $outlet !== null,
+            'profile_completed' => $outletCompleted && $refundCompleted,
+            'outlet_completed' => $outletCompleted,
+            'refund_completed' => $refundCompleted,
             'outlet_id' => $outlet?->outlet_id,
             'outlet_name' => $outlet?->outlet_name,
             'whatsapp' => $outlet?->whatsapp,
@@ -35,6 +39,10 @@ class UserResource extends JsonResource
             'district' => $outlet?->district?->name,
             'village' => $outlet?->village?->name,
             'address' => $outlet?->address,
+            'refund_type' => $outlet?->refund_type?->value,
+            'refund_provider' => $outlet?->refund_provider,
+            'refund_account_number' => $outlet?->refund_account_number,
+            'refund_account_name' => $outlet?->refund_account_name,
         ];
     }
 }

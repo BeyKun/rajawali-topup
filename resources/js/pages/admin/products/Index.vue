@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { router } from '@inertiajs/vue3';
+import { router, useForm } from '@inertiajs/vue3';
 import {
     AlertCircle,
     CheckCircle2,
@@ -8,12 +8,15 @@ import {
     FileText,
     Image as ImageIcon,
     Package,
+    Pencil,
+    Plus,
     Search,
     Trash2,
     X,
 } from '@lucide/vue';
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import Heading from '@/components/Heading.vue';
+import InputError from '@/components/InputError.vue';
 import Pagination from '@/components/admin/Pagination.vue';
 import StatusBadge from '@/components/admin/StatusBadge.vue';
 import { Badge } from '@/components/ui/badge';
@@ -29,6 +32,7 @@ import {
     DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
     Select,
     SelectContent,
@@ -36,7 +40,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import { formatRupiah } from '@/lib/format';
+import { formatRupiah, formatThousands, parseThousands } from '@/lib/format';
 import type {
     AdminProductRow,
     AdminProductSummary,
@@ -82,12 +86,126 @@ const props = defineProps<{
     };
     summary: AdminProductSummary;
     is_super_admin?: boolean;
+    default_margin?: number;
     ocr_logs?: Paginator<OcrLogItem> | null;
 }>();
 
 const activeTab = ref<'products' | 'ocr_logs'>('products');
 const selectedLog = ref<OcrLogItem | null>(null);
 const showDetailDialog = ref(false);
+
+// Add / Edit Catalog Dialog (Super Admin)
+const showCatalogDialog = ref(false);
+const editingProduct = ref<AdminProductRow | null>(null);
+const defaultMargin = computed(() => props.default_margin ?? 2);
+
+const catalogForm = useForm({
+    name: '',
+    quota_description: '',
+    validity_days: 1,
+    region: '',
+    hpp_price: '',
+    margin_percentage: String(props.default_margin ?? 2),
+    is_active: true,
+    sort_order: 0,
+});
+
+const formattedHppInput = ref('');
+
+function onHppPriceInput(event: Event): void {
+    const target = event.target as HTMLInputElement;
+    const rawNum = parseThousands(target.value);
+    catalogForm.hpp_price = rawNum > 0 ? String(rawNum) : '';
+    formattedHppInput.value = formatThousands(rawNum);
+}
+
+function onMarginInput(event: Event): void {
+    const target = event.target as HTMLInputElement;
+    let val = target.value;
+    if (val.includes('-')) {
+        val = val.replace(/-/g, '');
+        catalogForm.margin_percentage = val;
+    }
+    if (parseFloat(val) < 0) {
+        catalogForm.margin_percentage = '0';
+    }
+}
+
+const calculatedSellPrice = computed(() => {
+    const base = Math.max(0, parseFloat(String(catalogForm.hpp_price)) || 0);
+    const margin = Math.max(0, parseFloat(String(catalogForm.margin_percentage)) || 0);
+    return Math.round(base * (1 + margin / 100));
+});
+
+function openCreateCatalog(): void {
+    editingProduct.value = null;
+    catalogForm.reset();
+    catalogForm.clearErrors();
+    catalogForm.name = '';
+    catalogForm.quota_description = '';
+    catalogForm.validity_days = 1;
+    catalogForm.region = '';
+    catalogForm.hpp_price = '';
+    catalogForm.margin_percentage = String(defaultMargin.value);
+    catalogForm.is_active = true;
+    catalogForm.sort_order = 0;
+    formattedHppInput.value = '';
+    showCatalogDialog.value = true;
+}
+
+function openEditCatalog(product: AdminProductRow): void {
+    editingProduct.value = product;
+    catalogForm.clearErrors();
+    catalogForm.name = product.name;
+    catalogForm.quota_description = product.quota_description;
+    catalogForm.validity_days = product.validity_days;
+    catalogForm.region = product.region ?? '';
+    const baseHpp = product.hpp_price > 0 ? product.hpp_price : product.sell_price;
+    catalogForm.hpp_price = String(baseHpp);
+    formattedHppInput.value = formatThousands(baseHpp);
+    catalogForm.margin_percentage =
+        product.margin_percentage !== undefined
+            ? String(product.margin_percentage)
+            : String(defaultMargin.value);
+    catalogForm.is_active = product.is_active;
+    catalogForm.sort_order = product.sort_order;
+    showCatalogDialog.value = true;
+}
+
+function submitCatalog(): void {
+    const rawHpp = parseThousands(catalogForm.hpp_price);
+    if (rawHpp <= 0) {
+        catalogForm.setError('hpp_price', 'Harga dasar harus lebih dari 0.');
+        return;
+    }
+
+    const payload = catalogForm.transform((data) => ({
+        ...data,
+        hpp_price: rawHpp,
+        margin_percentage: Math.max(0, parseFloat(String(data.margin_percentage)) || 0),
+        validity_days: Math.max(1, parseInt(String(data.validity_days), 10) || 1),
+        sort_order: Math.max(0, parseInt(String(data.sort_order), 10) || 0),
+    }));
+
+    if (editingProduct.value === null) {
+        payload.post('/admin/products', {
+            preserveScroll: true,
+            onSuccess: () => {
+                showCatalogDialog.value = false;
+                catalogForm.reset();
+                formattedHppInput.value = '';
+            },
+        });
+    } else {
+        payload.put(`/admin/products/${editingProduct.value.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                showCatalogDialog.value = false;
+                editingProduct.value = null;
+            },
+        });
+    }
+}
 
 const filterState = reactive({
     search: props.filters.search ?? '',
@@ -157,41 +275,52 @@ function formatDateTime(isoString?: string | null): string {
                 description="Katalog paket voucher dan ketersediaan stok di sistem."
             />
 
-            <!-- Tab Switcher for Super Admin -->
-            <div v-if="props.is_super_admin" class="flex items-center rounded-lg border bg-muted/30 p-1">
-                <button
-                    type="button"
-                    class="flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-all"
-                    :class="
-                        activeTab === 'products'
-                            ? 'bg-background text-foreground shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground'
-                    "
-                    @click="activeTab = 'products'"
-                >
-                    <Package class="size-3.5" />
-                    <span>Daftar Paket</span>
-                </button>
-                <button
-                    type="button"
-                    class="flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-all"
-                    :class="
-                        activeTab === 'ocr_logs'
-                            ? 'bg-background text-foreground shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground'
-                    "
-                    @click="activeTab = 'ocr_logs'"
-                >
-                    <FileSearch class="size-3.5" />
-                    <span>Log Scan OCR Voucher</span>
-                    <Badge
-                        v-if="props.ocr_logs?.total"
-                        variant="secondary"
-                        class="px-1.5 py-0 text-[10px]"
+            <div v-if="props.is_super_admin" class="flex flex-wrap items-center gap-2">
+                <!-- Tab Switcher for Super Admin -->
+                <div class="flex items-center rounded-lg border bg-muted/30 p-1">
+                    <button
+                        type="button"
+                        class="flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-all"
+                        :class="
+                            activeTab === 'products'
+                                ? 'bg-background text-foreground shadow-xs'
+                                : 'text-muted-foreground hover:text-foreground'
+                        "
+                        @click="activeTab = 'products'"
                     >
-                        {{ props.ocr_logs.total }}
-                    </Badge>
-                </button>
+                        <Package class="size-3.5" />
+                        <span>Daftar Paket</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-all"
+                        :class="
+                            activeTab === 'ocr_logs'
+                                ? 'bg-background text-foreground shadow-xs'
+                                : 'text-muted-foreground hover:text-foreground'
+                        "
+                        @click="activeTab = 'ocr_logs'"
+                    >
+                        <FileSearch class="size-3.5" />
+                        <span>Log Scan OCR Voucher</span>
+                        <Badge
+                            v-if="props.ocr_logs?.total"
+                            variant="secondary"
+                            class="px-1.5 py-0 text-[10px]"
+                        >
+                            {{ props.ocr_logs.total }}
+                        </Badge>
+                    </button>
+                </div>
+
+                <Button
+                    v-if="activeTab === 'products'"
+                    size="sm"
+                    @click="openCreateCatalog"
+                >
+                    <Plus class="size-4" />
+                    Tambah Katalog
+                </Button>
             </div>
         </div>
 
@@ -234,7 +363,7 @@ function formatDateTime(isoString?: string | null): string {
                             id="search"
                             v-model="filterState.search"
                             class="pl-8"
-                            placeholder="Nama paket, kuota, atau wilayah"
+                            placeholder="Nama paket atau kuota"
                         />
                     </div>
                 </div>
@@ -270,7 +399,6 @@ function formatDateTime(isoString?: string | null): string {
                             <th class="px-4 py-3 font-medium">Nama Paket</th>
                             <th class="px-4 py-3 font-medium">Deskripsi Kuota</th>
                             <th class="px-4 py-3 font-medium">Masa Aktif</th>
-                            <th class="px-4 py-3 font-medium">Wilayah</th>
                             <th class="px-4 py-3 font-medium">Harga Jual</th>
                             <th class="px-4 py-3 font-medium">Stok Tersedia</th>
                             <th class="px-4 py-3 font-medium">Status</th>
@@ -292,11 +420,17 @@ function formatDateTime(isoString?: string | null): string {
                             <td class="px-4 py-3">
                                 {{ product.validity_days }} hari
                             </td>
-                            <td class="px-4 py-3 text-muted-foreground">
-                                {{ product.region ?? '-' }}
-                            </td>
                             <td class="px-4 py-3 font-medium">
-                                {{ formatRupiah(product.sell_price) }}
+                                <div>{{ formatRupiah(product.sell_price) }}</div>
+                                <div
+                                    v-if="product.hpp_price > 0"
+                                    class="text-[11px] font-normal text-muted-foreground"
+                                >
+                                    Dasar: {{ formatRupiah(product.hpp_price) }}
+                                    <span v-if="product.margin_percentage !== undefined">
+                                        (+{{ product.margin_percentage }}%)
+                                    </span>
+                                </div>
                             </td>
                             <td
                                 class="px-4 py-3 font-semibold"
@@ -316,53 +450,65 @@ function formatDateTime(isoString?: string | null): string {
                                 />
                             </td>
                             <td class="px-4 py-3 text-right">
-                                <Dialog v-if="product.available_stock === 0">
-                                    <DialogTrigger as-child>
-                                        <Button
-                                            variant="ghost"
-                                            size="icon-sm"
-                                            aria-label="Hapus Paket"
-                                            class="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                        >
-                                            <Trash2 class="size-4" />
-                                        </Button>
-                                    </DialogTrigger>
-                                    <DialogContent>
-                                        <DialogHeader>
-                                            <DialogTitle>
-                                                Hapus Katalog Paket?
-                                            </DialogTitle>
-                                            <DialogDescription>
-                                                Katalog {{ product.name }} akan dihapus. Jika sudah ada riwayat transaksi, katalog akan diarsipkan.
-                                            </DialogDescription>
-                                        </DialogHeader>
-                                        <DialogFooter>
-                                            <DialogClose as-child>
-                                                <Button variant="outline">
-                                                    Batal
-                                                </Button>
-                                            </DialogClose>
+                                <div class="flex items-center justify-end gap-1">
+                                    <Button
+                                        v-if="props.is_super_admin"
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        aria-label="Edit Katalog"
+                                        @click="openEditCatalog(product)"
+                                    >
+                                        <Pencil class="size-4 text-muted-foreground hover:text-foreground" />
+                                    </Button>
+
+                                    <Dialog v-if="product.available_stock === 0">
+                                        <DialogTrigger as-child>
                                             <Button
-                                                variant="destructive"
-                                                @click="destroy(product)"
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                aria-label="Hapus Paket"
+                                                class="text-destructive hover:bg-destructive/10 hover:text-destructive"
                                             >
-                                                Hapus
+                                                <Trash2 class="size-4" />
                                             </Button>
-                                        </DialogFooter>
-                                    </DialogContent>
-                                </Dialog>
-                                <span
-                                    v-else
-                                    class="text-xs text-muted-foreground"
-                                    title="Paket dengan stok aktif tidak dapat dihapus"
-                                >
-                                    -
-                                </span>
+                                        </DialogTrigger>
+                                        <DialogContent>
+                                            <DialogHeader>
+                                                <DialogTitle>
+                                                    Hapus Katalog Paket?
+                                                </DialogTitle>
+                                                <DialogDescription>
+                                                    Katalog {{ product.name }} akan dihapus. Jika sudah ada riwayat transaksi, katalog akan diarsipkan.
+                                                </DialogDescription>
+                                            </DialogHeader>
+                                            <DialogFooter>
+                                                <DialogClose as-child>
+                                                    <Button variant="outline">
+                                                        Batal
+                                                    </Button>
+                                                </DialogClose>
+                                                <Button
+                                                    variant="destructive"
+                                                    @click="destroy(product)"
+                                                >
+                                                    Hapus
+                                                </Button>
+                                            </DialogFooter>
+                                        </DialogContent>
+                                    </Dialog>
+                                    <span
+                                        v-else-if="!props.is_super_admin"
+                                        class="text-xs text-muted-foreground"
+                                        title="Paket dengan stok aktif tidak dapat dihapus"
+                                    >
+                                        -
+                                    </span>
+                                </div>
                             </td>
                         </tr>
                         <tr v-if="props.products.data.length === 0">
                             <td
-                                colspan="8"
+                                colspan="7"
                                 class="px-4 py-12 text-center text-muted-foreground"
                             >
                                 <Package class="mx-auto mb-2 size-8 opacity-40" />
@@ -643,6 +789,150 @@ function formatDateTime(isoString?: string | null): string {
                         <Button variant="outline">Tutup</Button>
                     </DialogClose>
                 </DialogFooter>
+            </DialogContent>
+        </Dialog>
+
+        <!-- Dialog Tambah / Edit Katalog Paket (Khusus Super Admin) -->
+        <Dialog v-if="props.is_super_admin" v-model:open="showCatalogDialog">
+            <DialogContent class="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+                <DialogHeader>
+                    <DialogTitle>
+                        {{ editingProduct ? 'Edit Katalog Paket' : 'Tambah Katalog Paket' }}
+                    </DialogTitle>
+                    <DialogDescription>
+                        {{
+                            editingProduct
+                                ? 'Perubahan nama, deskripsi, atau harga katalog otomatis berlaku pada voucher dan aplikasi mobile.'
+                                : 'Buat katalog paket baru sebagai acuan saat input atau bulk import voucher.'
+                        }}
+                    </DialogDescription>
+                </DialogHeader>
+
+                <form class="space-y-4" @submit.prevent="submitCatalog">
+                    <div class="grid gap-2">
+                        <Label for="catalog_name">
+                            Nama Paket <span class="text-destructive">*</span>
+                        </Label>
+                        <Input
+                            id="catalog_name"
+                            v-model="catalogForm.name"
+                            placeholder="Contoh: Telkomsel 7GB 5 Hari"
+                        />
+                        <InputError :message="catalogForm.errors.name" />
+                    </div>
+
+                    <div class="grid gap-2">
+                        <Label for="catalog_desc">
+                            Deskripsi Kuota <span class="text-destructive">*</span>
+                        </Label>
+                        <textarea
+                            id="catalog_desc"
+                            v-model="catalogForm.quota_description"
+                            rows="3"
+                            placeholder="Contoh: 4 GB Kuota Nasional, 3 GB Kuota Lokal, 20 Menit Telepon"
+                            class="border-input focus-visible:ring-ring w-full rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:ring-2 focus-visible:outline-none"
+                        ></textarea>
+                        <InputError :message="catalogForm.errors.quota_description" />
+                    </div>
+
+                    <div class="grid gap-2">
+                        <Label for="catalog_validity">
+                            Masa Aktif (Hari) <span class="text-destructive">*</span>
+                        </Label>
+                        <Input
+                            id="catalog_validity"
+                            v-model.number="catalogForm.validity_days"
+                            type="number"
+                            min="1"
+                            placeholder="5"
+                        />
+                        <InputError :message="catalogForm.errors.validity_days" />
+                    </div>
+
+                    <div
+                        class="grid grid-cols-1 gap-4"
+                        :class="{ 'sm:grid-cols-2': editingProduct !== null }"
+                    >
+                        <div class="grid gap-2">
+                            <Label for="catalog_hpp">
+                                Harga Dasar / HPP (Rp) <span class="text-destructive">*</span>
+                            </Label>
+                            <div class="relative">
+                                <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">Rp</span>
+                                <Input
+                                    id="catalog_hpp"
+                                    :model-value="formattedHppInput"
+                                    inputmode="numeric"
+                                    placeholder="25.000"
+                                    class="pl-9"
+                                    @input="onHppPriceInput"
+                                />
+                            </div>
+                            <InputError :message="catalogForm.errors.hpp_price" />
+                        </div>
+
+                        <div v-if="editingProduct !== null" class="grid gap-2">
+                            <Label for="catalog_margin">Margin (%)</Label>
+                            <div class="relative">
+                                <Input
+                                    id="catalog_margin"
+                                    v-model="catalogForm.margin_percentage"
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    placeholder="2"
+                                    class="pr-8"
+                                    @keydown="(e: KeyboardEvent) => { if (e.key === '-' || e.key === 'e' || e.key === 'E') e.preventDefault(); }"
+                                    @input="onMarginInput"
+                                />
+                                <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">%</span>
+                            </div>
+                            <InputError :message="catalogForm.errors.margin_percentage" />
+                        </div>
+                    </div>
+
+                    <div v-if="calculatedSellPrice > 0" class="rounded-lg border bg-muted/40 p-3 text-sm">
+                        <div class="flex items-center justify-between">
+                            <span class="text-muted-foreground">Harga Jual di Aplikasi Mobile:</span>
+                            <span class="text-base font-semibold text-emerald-600 dark:text-emerald-400">
+                                {{ formatRupiah(calculatedSellPrice) }}
+                            </span>
+                        </div>
+                        <p class="mt-0.5 text-xs text-muted-foreground">
+                            Kalkulasi otomatis: Rp {{ formatThousands(catalogForm.hpp_price) }} + {{ catalogForm.margin_percentage || 0 }}% margin
+                        </p>
+                    </div>
+
+                    <div class="grid gap-2">
+                        <Label for="catalog_status">Status Katalog</Label>
+                        <Select
+                            :model-value="catalogForm.is_active ? '1' : '0'"
+                            @update:model-value="(val) => (catalogForm.is_active = val === '1')"
+                        >
+                            <SelectTrigger id="catalog_status">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="1">Aktif</SelectItem>
+                                <SelectItem value="0">Nonaktif</SelectItem>
+                            </SelectContent>
+                        </Select>
+                        <InputError :message="catalogForm.errors.is_active" />
+                    </div>
+
+                    <DialogFooter class="mt-6">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            @click="showCatalogDialog = false"
+                        >
+                            Batal
+                        </Button>
+                        <Button type="submit" :disabled="catalogForm.processing">
+                            {{ editingProduct ? 'Simpan Perubahan' : 'Tambah Katalog' }}
+                        </Button>
+                    </DialogFooter>
+                </form>
             </DialogContent>
         </Dialog>
     </div>

@@ -11,6 +11,7 @@ use App\Jobs\ProcessVoucherRedeemJob;
 use App\Models\Order;
 use App\Models\TelkomselApiLog;
 use App\Models\Voucher;
+use App\Services\PaymentGatewayService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,6 +22,7 @@ use Inertia\Response;
 
 class OrderController extends Controller
 {
+    public function __construct(private readonly PaymentGatewayService $paymentGateway) {}
     /**
      * Display a filtered, paginated list of orders.
      */
@@ -73,7 +75,20 @@ class OrderController extends Controller
      */
     public function show(Order $order): Response
     {
-        $order->load(['user:id,name,email', 'product:id,name', 'voucher']);
+        $order->load([
+            'user:id,name,email,phone,province_id,city_id,created_at',
+            'user.province:id,name',
+            'user.city:id,name',
+            'user.outletProfile.province:id,name',
+            'user.outletProfile.city:id,name',
+            'user.outletProfile.district:id,name',
+            'user.outletProfile.village:id,name',
+            'product:id,name',
+            'voucher',
+        ]);
+
+        $user = $order->user;
+        $profile = $user?->outletProfile;
 
         $apiLogs = TelkomselApiLog::query()
             ->where(function (Builder $query) use ($order): void {
@@ -102,8 +117,23 @@ class OrderController extends Controller
                 'id' => $order->id,
                 'order_no' => $order->order_no,
                 'user' => [
-                    'name' => $order->user?->name,
-                    'email' => $order->user?->email,
+                    'id' => $user?->id,
+                    'name' => $user?->name,
+                    'email' => $user?->email,
+                    'phone' => $user?->phone,
+                    'joined_at' => $user?->created_at?->toIso8601String(),
+                    'outlet_id' => $profile?->outlet_id,
+                    'outlet_name' => $profile?->outlet_name,
+                    'whatsapp' => $profile?->whatsapp,
+                    'province_name' => $profile?->province?->name ?? $user?->province?->name,
+                    'city_name' => $profile?->city?->name ?? $user?->city?->name,
+                    'district_name' => $profile?->district?->name,
+                    'village_name' => $profile?->village?->name,
+                    'address' => $profile?->address,
+                    'refund_type' => $profile?->refund_type?->value,
+                    'refund_provider' => $profile?->refund_provider,
+                    'refund_account_number' => $profile?->refund_account_number,
+                    'refund_account_name' => $profile?->refund_account_name,
                 ],
                 'product_name' => $order->product?->name,
                 'msisdn' => $order->msisdn,
@@ -177,6 +207,8 @@ class OrderController extends Controller
             ]);
         }
 
+        $wasUnpaid = $order->payment_status === PaymentStatus::Unpaid;
+
         $order->update([
             'payment_status' => PaymentStatus::Canceled,
             'redeem_status' => RedeemStatus::Canceled,
@@ -190,6 +222,10 @@ class OrderController extends Controller
                     'status' => VoucherStatus::Available->value,
                     'reserved_at' => null,
                 ]);
+        }
+
+        if ($wasUnpaid) {
+            $this->paymentGateway->cancelQrisInvoice($order->order_no);
         }
 
         OrderStatusUpdated::dispatch($order, "Pesanan {$order->order_no} dibatalkan oleh admin");

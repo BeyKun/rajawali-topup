@@ -39,13 +39,21 @@ test('a physical voucher flows from admin intake to telkomsel redemption end to 
     $hrns = [];
     $this->actingAs($admin);
 
+    $catalogProduct = Product::factory()->create([
+        'name' => 'Internet 5 Hari',
+        'quota_description' => '4 GB & 3 GB Local Internet',
+        'hpp_price' => 25000,
+        'sell_price' => 25500,
+        'is_active' => true,
+    ]);
+
     foreach (range(1, 5) as $index) {
         $hrns[] = '7112561343184800'.$index;
 
         $this->post('/admin/vouchers', [
+            'product_id' => $catalogProduct->id,
             'serial_number' => '30033812035'.$index,
             'hrn' => '7112561343184800'.$index,
-            'sell_price' => 25000,
             'city_ids' => [$city->id],
         ])->assertRedirect('/admin/vouchers');
     }

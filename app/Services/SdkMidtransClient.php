@@ -46,6 +46,16 @@ class SdkMidtransClient implements MidtransClient
     /**
      * {@inheritDoc}
      */
+    public function expire(string $transactionId): void
+    {
+        $this->configure();
+
+        Transaction::expire($transactionId);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
     public function refund(string $transactionId, int $amount, string $reason): object
     {
         $this->configure();

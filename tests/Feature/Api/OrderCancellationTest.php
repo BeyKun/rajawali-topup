@@ -20,7 +20,12 @@ final class RecordingMidtransClient implements MidtransClient
     /** @var list<string> */
     public array $cancellations = [];
 
+    /** @var list<string> */
+    public array $expirations = [];
+
     public ?Throwable $cancelException = null;
+
+    public ?Throwable $expireException = null;
 
     public function charge(array $payload): object
     {
@@ -41,6 +46,15 @@ final class RecordingMidtransClient implements MidtransClient
 
         if ($this->cancelException !== null) {
             throw $this->cancelException;
+        }
+    }
+
+    public function expire(string $transactionId): void
+    {
+        $this->expirations[] = $transactionId;
+
+        if ($this->expireException !== null) {
+            throw $this->expireException;
         }
     }
 
@@ -110,7 +124,8 @@ test('a customer can cancel an unpaid order and the voucher returns to stock', f
         ->and($order->fresh()->redeem_status)->toBe(RedeemStatus::Canceled)
         ->and(Voucher::query()->find($voucherId)->status)->toBe(VoucherStatus::Available);
 
-    expect($this->fake->cancellations)->toBe([$order->payment_ref_id]);
+    expect($this->fake->cancellations)->toBe([$order->order_no])
+        ->and($this->fake->expirations)->toBeEmpty();
 });
 
 test('a paid order cannot be cancelled', function () {
@@ -150,10 +165,27 @@ test('another users order cannot be cancelled', function () {
     expect($order->fresh()->payment_status)->toBe(PaymentStatus::Unpaid);
 });
 
-test('cancelling still succeeds locally when the gateway cancel fails', function () {
+test('cancelling falls back to midtrans expire when cancel is rejected', function () {
+    Sanctum::actingAs($this->user);
+
+    $this->fake->cancelException = new RuntimeException('412 Cannot cancel');
+
+    $order = cancellableOrder($this->user);
+
+    $this->postJson("/api/v1/orders/{$order->order_no}/cancel")
+        ->assertOk()
+        ->assertJsonPath('success', true);
+
+    expect($order->fresh()->payment_status)->toBe(PaymentStatus::Canceled)
+        ->and($this->fake->cancellations)->toBe([$order->order_no])
+        ->and($this->fake->expirations)->toBe([$order->order_no]);
+});
+
+test('cancelling still succeeds locally when both gateway cancel and expire fail', function () {
     Sanctum::actingAs($this->user);
 
     $this->fake->cancelException = new RuntimeException('gateway down');
+    $this->fake->expireException = new RuntimeException('gateway still down');
 
     $order = cancellableOrder($this->user);
 

@@ -21,6 +21,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -92,24 +93,12 @@ class VoucherController extends Controller
                 'region' => $voucher->region,
                 'expired_date' => $voucher->expired_date,
                 'redeemed_msisdn' => $voucher->redeemed_msisdn,
+                'deactivation_reason' => $voucher->deactivation_reason,
+                'deactivated_at' => $voucher->deactivated_at?->toIso8601String(),
                 'created_at' => $voucher->created_at?->toIso8601String(),
             ]);
 
-        $products = Product::query()
-            ->forCity($cityIds)
-            ->withCount('vouchers')
-            ->orderByDesc('vouchers_count')
-            ->orderBy('name')
-            ->get(['id', 'name', 'quota_description', 'sell_price', 'hpp_price'])
-            ->unique(fn (Product $p): string => $p->name.'|'.$p->quota_description)
-            ->values()
-            ->map(fn (Product $p): array => [
-                'id' => $p->id,
-                'name' => $p->name,
-                'quota_description' => $p->quota_description,
-                'sell_price' => (float) $p->sell_price,
-                'hpp_price' => (float) $p->hpp_price,
-            ]);
+        $products = $this->availableCatalogOptions($cityIds, includeInactive: true);
 
         return Inertia::render('admin/vouchers/Index', [
             'vouchers' => $vouchers,
@@ -127,6 +116,7 @@ class VoucherController extends Controller
     public function create(Request $request): Response
     {
         $isSuperAdmin = (bool) $request->user()?->isSuperAdmin();
+        $cityIds = $request->user()?->isKabupatenAdmin() ? $request->user()->managedCityIds() : null;
         $cities = $isSuperAdmin
             ? City::query()
                 ->with('province:id,name')
@@ -143,7 +133,7 @@ class VoucherController extends Controller
         return Inertia::render('admin/vouchers/Create', [
             'is_super_admin' => $isSuperAdmin,
             'cities' => $cities,
-            'default_margin' => (float) config('voucher.default_margin', 2.0),
+            'products' => $this->availableCatalogOptions($cityIds),
         ]);
     }
 
@@ -195,24 +185,14 @@ class VoucherController extends Controller
             ? (array) $request->input('city_ids', [])
             : ($request->user() ? $request->user()->managedCityIds() : []);
 
-        $basePrice = (float) $request->float('sell_price');
-        $marginPercentage = $request->filled('margin_percentage')
-            ? (float) $request->float('margin_percentage')
-            : (float) config('voucher.default_margin', 2.0);
-
-        $finalSellPrice = $marginPercentage > 0
-            ? (float) round($basePrice * (1 + ($marginPercentage / 100)))
-            : $basePrice;
-
         try {
             $voucher = $this->inventory->addVoucher(
-                $request->string('serial_number')->toString(),
-                $request->string('hrn')->toString(),
-                $finalSellPrice,
-                $request->user()?->id,
-                $cityIds,
-                hppPrice: $basePrice,
+                serialNumber: $request->string('serial_number')->toString(),
+                hrn: $request->string('hrn')->toString(),
+                adminId: $request->user()?->id,
+                cityIds: $cityIds,
                 validateTelkomsel: true,
+                productId: $request->integer('product_id'),
             );
         } catch (ValidationException $exception) {
             return back()->withErrors($exception->errors())->withInput();
@@ -244,75 +224,24 @@ class VoucherController extends Controller
             abort_unless($hasAccess, 403, 'Anda tidak berhak mengubah voucher di luar wilayah Anda.');
         }
 
-        $basePrice = (float) $request->float('sell_price');
-        $marginPercentage = $request->filled('margin_percentage')
-            ? (float) $request->float('margin_percentage')
-            : (float) config('voucher.default_margin', 2.0);
-
-        $finalSellPrice = $marginPercentage > 0
-            ? (float) round($basePrice * (1 + ($marginPercentage / 100)))
-            : $basePrice;
-
+        $voucher->product_id = $request->integer('product_id');
         $voucher->serial_number = $request->string('serial_number')->toString();
         if ($request->filled('hrn')) {
             $voucher->hrn = $request->string('hrn')->toString();
         }
-        $voucher->status = VoucherStatus::from($request->string('status')->toString());
+
+        $newStatus = VoucherStatus::from($request->string('status')->toString());
+        $voucher->status = $newStatus;
+
+        if ($newStatus === VoucherStatus::Available) {
+            $voucher->deactivation_reason = null;
+            $voucher->deactivated_at = null;
+        }
 
         if ($request->user()?->isSuperAdmin() && $request->has('city_ids')) {
             $cityIds = array_values(array_unique(array_filter(array_map('intval', (array) $request->input('city_ids', [])))));
             $voucher->cities()->sync($cityIds);
             $voucher->city_id = count($cityIds) === 1 ? $cityIds[0] : null;
-        }
-
-        $title = $request->filled('title')
-            ? trim((string) $request->input('title'))
-            : ($voucher->product?->name ?: 'Voucher Fisik Telkomsel');
-        $description = $request->has('description') && trim((string) $request->input('description')) !== ''
-            ? trim((string) $request->input('description'))
-            : ($voucher->product?->quota_description ?: $title);
-
-        $currentProduct = $voucher->product;
-
-        // Cari katalog yang sudah ada dengan kombinasi nama, deskripsi, dan harga jual yang sama,
-        // diurutkan berdasarkan jumlah voucher terbanyak (atau katalog paling awal).
-        $matchingProductByPrice = Product::query()
-            ->where('name', $title)
-            ->where('quota_description', $description)
-            ->where('sell_price', $finalSellPrice)
-            ->when(
-                $voucher->city_id !== null,
-                fn (Builder $q) => $q->where(fn (Builder $inner) => $inner
-                    ->where('city_id', $voucher->city_id)
-                    ->orWhereNull('city_id')),
-                fn (Builder $q) => $q->whereNull('city_id')
-            )
-            ->withCount('vouchers')
-            ->orderByDesc('vouchers_count')
-            ->orderBy('id')
-            ->first();
-
-        if ($matchingProductByPrice !== null) {
-            $voucher->product_id = $matchingProductByPrice->id;
-        } else {
-            $checkData = [
-                'name' => $title,
-                'description' => $description,
-                'validity' => (string) ($voucher->validity ?? ''),
-                'region' => (string) ($voucher->region ?: ($currentProduct?->region ?: '')),
-                'serial_number' => $voucher->serial_number,
-            ];
-
-            $newProduct = $this->inventory->resolveProduct(
-                $checkData,
-                $finalSellPrice,
-                $voucher->city_id,
-                $basePrice,
-                $title,
-                $description
-            );
-
-            $voucher->product_id = $newProduct->id;
         }
 
         $voucher->save();
@@ -365,26 +294,11 @@ class VoucherController extends Controller
 
         $cityIds = $request->user()?->isKabupatenAdmin() ? $request->user()->managedCityIds() : null;
 
-        $products = Product::query()
-            ->forCity($cityIds)
-            ->withCount('vouchers')
-            ->orderByDesc('vouchers_count')
-            ->orderBy('name')
-            ->get(['id', 'name', 'quota_description', 'sell_price', 'hpp_price'])
-            ->unique(fn (Product $p): string => $p->name.'|'.$p->quota_description)
-            ->values()
-            ->map(fn (Product $p): array => [
-                'id' => $p->id,
-                'name' => $p->name,
-                'quota_description' => $p->quota_description,
-                'sell_price' => (float) $p->sell_price,
-                'hpp_price' => (float) $p->hpp_price,
-            ]);
+        $products = $this->availableCatalogOptions($cityIds);
 
         return Inertia::render('admin/vouchers/Bulk', [
             'is_super_admin' => $isSuperAdmin,
             'cities' => $cities,
-            'default_margin' => (float) config('voucher.default_margin', 2.0),
             'latest_batch' => $userId ? Cache::get("voucher_batch_latest_{$userId}") : null,
             'products' => $products,
         ]);
@@ -396,16 +310,17 @@ class VoucherController extends Controller
     public function bulkStore(Request $request): RedirectResponse|JsonResponse
     {
         $rules = [
-            'title' => ['nullable', 'string', 'max:150'],
-            'description' => ['nullable', 'string', 'max:1000'],
+            'product_id' => [
+                'required',
+                'integer',
+                Rule::exists('products', 'id')
+                    ->where('is_active', true)
+                    ->whereNull('deleted_at'),
+            ],
             'file' => ['nullable', 'required_without:rows', 'file', 'mimes:csv,txt', 'max:5120'],
             'rows' => ['nullable', 'required_without:file', 'array', 'min:1'],
             'rows.*.serial_number' => ['required_with:rows', 'string'],
             'rows.*.hrn' => ['required_with:rows', 'string'],
-            'rows.*.sell_price' => ['required_with:rows', 'numeric', 'gt:0'],
-            'rows.*.title' => ['nullable', 'string', 'max:255'],
-            'rows.*.description' => ['nullable', 'string', 'max:1000'],
-            'margin_percentage' => ['nullable', 'numeric', 'min:0'],
         ];
 
         if ($request->user()?->isSuperAdmin()) {
@@ -414,20 +329,19 @@ class VoucherController extends Controller
         }
 
         $messages = [
-            'rows.*.sell_price.gt' => 'Harga jual voucher tidak boleh 0 atau kurang. Silakan atur harga untuk setiap baris voucher.',
-            'rows.*.sell_price.required_with' => 'Harga jual voucher wajib diisi.',
-            'rows.*.sell_price.numeric' => 'Harga jual voucher harus berupa angka.',
+            'product_id.required' => 'Katalog paket wajib dipilih.',
+            'product_id.integer' => 'Katalog paket tidak valid.',
+            'product_id.exists' => 'Katalog paket yang dipilih tidak tersedia atau tidak aktif.',
             'city_ids.required' => 'Wilayah berlaku wajib dipilih minimal satu kabupaten/kota.',
             'city_ids.min' => 'Wilayah berlaku wajib dipilih minimal satu kabupaten/kota.',
         ];
 
         $validated = $request->validate($rules, $messages);
 
+        $productId = (int) $validated['product_id'];
         $cityIds = $request->user()?->isSuperAdmin()
             ? (array) ($validated['city_ids'] ?? [])
             : ($request->user() ? $request->user()->managedCityIds() : []);
-
-        $marginPercentage = (float) config('voucher.default_margin', 2.0);
 
         if ($request->hasFile('file')) {
             try {
@@ -449,7 +363,7 @@ class VoucherController extends Controller
                 $request->file('file')->getContent() ?? '',
             );
         } else {
-            /** @var array<int, array{serial_number: string, hrn: string, sell_price: float}> $rawRows */
+            /** @var array<int, array{serial_number: string, hrn: string}> $rawRows */
             $rawRows = (array) $validated['rows'];
             $rows = [];
 
@@ -472,32 +386,12 @@ class VoucherController extends Controller
                     : (is_array($row['hrn'] ?? null) ? implode('', array_filter($row['hrn'], 'is_string')) : '');
 
                 $hrn = (string) preg_replace('/\s+/', '', trim($rawHrn));
-                $sellPrice = isset($row['sell_price']) && is_numeric($row['sell_price']) ? (float) $row['sell_price'] : 0.0;
-
-                $rawTitle = isset($row['title']) && is_string($row['title']) ? trim($row['title']) : null;
-                $rawDesc = isset($row['description']) && is_string($row['description']) ? trim($row['description']) : null;
 
                 if ($serial !== '' && $hrn !== '') {
-                    if ($sellPrice <= 0) {
-                        throw ValidationException::withMessages([
-                            'rows' => "Voucher nomor seri {$serial} memiliki harga Rp 0. Harga voucher tidak boleh 0 atau kurang.",
-                        ]);
-                    }
-
-                    $parsedRow = [
+                    $rows[] = [
                         'serial_number' => $serial,
                         'hrn' => $hrn,
-                        'sell_price' => $sellPrice,
                     ];
-
-                    if ($rawTitle !== null && $rawTitle !== '') {
-                        $parsedRow['title'] = $rawTitle;
-                    }
-                    if ($rawDesc !== null && $rawDesc !== '') {
-                        $parsedRow['description'] = $rawDesc;
-                    }
-
-                    $rows[] = $parsedRow;
                 }
             }
 
@@ -556,21 +450,13 @@ class VoucherController extends Controller
             'errors' => [],
         ], now()->addHours(24));
 
-        $title = ! empty($validated['title'])
-            ? trim((string) $validated['title'])
-            : ($rows[0]['title'] ?? 'Voucher Fisik Telkomsel');
-        $description = ! empty($validated['description'])
-            ? trim((string) $validated['description'])
-            : ($rows[0]['description'] ?? $title);
-
         ValidateVoucherBatchJob::dispatch(
             $rows,
             $request->user()?->id,
             $cityIds,
-            $marginPercentage,
+            null,
             $batchId,
-            title: $title,
-            description: $description,
+            productId: $productId,
         );
 
         if ($request->wantsJson()) {
@@ -652,12 +538,49 @@ class VoucherController extends Controller
     }
 
     /**
-     * Parse a CSV file into normalized voucher rows.
+     * Catalog options available for voucher creation, bulk import, and editing.
+     *
+     * Master catalogs created by Super Admin (`city_id = null`) are visible to
+     * both Super Admin and Kabupaten Admin so they can assign vouchers to them.
+     *
+     * @param  array<int, int>|null  $cityIds
+     * @return array<int, array{id: int, name: string, quota_description: string, validity_days: int, sell_price: float, hpp_price: float}>
+     */
+    private function availableCatalogOptions(?array $cityIds = null, bool $includeInactive = false): array
+    {
+        return Product::query()
+            ->when(! $includeInactive, fn (Builder $q) => $q->where('is_active', true))
+            ->when($cityIds !== null, function (Builder $q) use ($cityIds): void {
+                $q->where(function (Builder $inner) use ($cityIds): void {
+                    $inner->whereNull('products.city_id');
+                    if (! empty($cityIds)) {
+                        $inner->orWhereIn('products.city_id', $cityIds)
+                            ->orWhereHas('vouchers', fn (Builder $vq) => $vq->forCity($cityIds));
+                    }
+                });
+            })
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get(['id', 'name', 'quota_description', 'validity_days', 'sell_price', 'hpp_price'])
+            ->map(fn (Product $p): array => [
+                'id' => $p->id,
+                'name' => $p->name,
+                'quota_description' => $p->quota_description,
+                'validity_days' => (int) $p->validity_days,
+                'sell_price' => (float) $p->sell_price,
+                'hpp_price' => (float) $p->hpp_price,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Parse a CSV file into normalized voucher rows (serial_number, hrn).
      *
      * The parser tolerates comma, semicolon or tab delimiters and skips an
      * optional header row whose first cell is not a serial number.
      *
-     * @return array<int, array{serial_number: string, hrn: string, sell_price: float}>
+     * @return array<int, array{serial_number: string, hrn: string}>
      */
     private function parseCsv(string|false $path): array
     {
@@ -680,14 +603,13 @@ class VoucherController extends Controller
                 continue;
             }
 
-            [$serial, $hrn, $sellPrice, $rowTitle, $rowDesc] = array_pad($line, 5, null);
+            [$serial, $hrn] = array_pad($line, 2, null);
 
             $serial = preg_replace('/\D/', '', trim((string) $serial));
             if (strlen($serial) > 12) {
                 $serial = substr($serial, 0, 12);
             }
             $hrn = preg_replace('/\s+/', '', trim((string) $hrn));
-            $sellPrice = preg_replace('/[^0-9.]/', '', trim((string) $sellPrice)) ?? '';
 
             if ($isHeader) {
                 $isHeader = false;
@@ -701,26 +623,10 @@ class VoucherController extends Controller
                 continue;
             }
 
-            if ($sellPrice === '' || ! is_numeric($sellPrice) || (float) $sellPrice <= 0) {
-                fclose($handle);
-                throw new \RuntimeException("Baris voucher serial {$serial} memiliki harga 0 atau tidak valid. Harga voucher tidak boleh 0.");
-            }
-
-            $row = [
+            $rows[] = [
                 'serial_number' => $serial,
                 'hrn' => $hrn,
-                'sell_price' => (float) $sellPrice,
             ];
-
-            if ($rowTitle !== null && trim((string) $rowTitle) !== '') {
-                $row['title'] = trim((string) $rowTitle);
-            }
-
-            if ($rowDesc !== null && trim((string) $rowDesc) !== '') {
-                $row['description'] = trim((string) $rowDesc);
-            }
-
-            $rows[] = $row;
         }
 
         fclose($handle);

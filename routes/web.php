@@ -41,7 +41,6 @@ Route::middleware(['auth', 'verified', 'admin'])
         Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
         Route::get('products', [ProductController::class, 'index'])->name('products.index');
-        Route::put('products/{product}', [ProductController::class, 'update'])->name('products.update');
         Route::delete('products/{product}', [ProductController::class, 'destroy'])->name('products.destroy');
 
         Route::get('vouchers', [VoucherController::class, 'index'])->name('vouchers.index');
@@ -82,6 +81,9 @@ Route::middleware(['auth', 'verified', 'admin'])
         });
 
         Route::middleware('super_admin')->group(function (): void {
+            Route::post('products', [ProductController::class, 'store'])->name('products.store');
+            Route::put('products/{product}', [ProductController::class, 'update'])->name('products.update');
+
             Route::get('promos', [PromoController::class, 'index'])->name('promos.index');
 
             Route::prefix('promos/banners')->name('promos.banners.')->group(function (): void {

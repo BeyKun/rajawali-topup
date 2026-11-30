@@ -12,7 +12,7 @@ class ProductRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return true;
+        return (bool) $this->user()?->isSuperAdmin();
     }
 
     /**
@@ -23,9 +23,14 @@ class ProductRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'sell_price' => ['required', 'numeric', 'min:0'],
+            'name' => ['required', 'string', 'max:150'],
+            'quota_description' => ['required', 'string', 'max:1000'],
+            'validity_days' => ['required', 'integer', 'min:1', 'max:3650'],
+            'region' => ['nullable', 'string', 'max:100'],
+            'hpp_price' => ['required', 'numeric', 'gt:0'],
+            'margin_percentage' => ['nullable', 'numeric', 'min:0'],
             'is_active' => ['required', 'boolean'],
-            'sort_order' => ['required', 'integer', 'min:0'],
+            'sort_order' => ['nullable', 'integer', 'min:0'],
         ];
     }
 
@@ -37,11 +42,20 @@ class ProductRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'sell_price.required' => 'Harga jual wajib diisi.',
-            'sell_price.numeric' => 'Harga jual harus berupa angka.',
-            'sell_price.min' => 'Harga jual tidak boleh negatif.',
+            'name.required' => 'Nama paket wajib diisi.',
+            'name.max' => 'Nama paket maksimal 150 karakter.',
+            'quota_description.required' => 'Deskripsi kuota wajib diisi.',
+            'quota_description.max' => 'Deskripsi kuota maksimal 1000 karakter.',
+            'validity_days.required' => 'Masa aktif wajib diisi.',
+            'validity_days.integer' => 'Masa aktif harus berupa angka bulat (hari).',
+            'validity_days.min' => 'Masa aktif minimal 1 hari.',
+            'region.max' => 'Wilayah maksimal 100 karakter.',
+            'hpp_price.required' => 'Harga dasar wajib diisi.',
+            'hpp_price.numeric' => 'Harga dasar harus berupa angka.',
+            'hpp_price.gt' => 'Harga dasar harus lebih dari 0.',
+            'margin_percentage.numeric' => 'Persentase margin harus berupa angka.',
+            'margin_percentage.min' => 'Persentase margin tidak boleh negatif.',
             'is_active.required' => 'Status paket wajib dipilih.',
-            'sort_order.required' => 'Urutan wajib diisi.',
             'sort_order.integer' => 'Urutan harus berupa angka bulat.',
             'sort_order.min' => 'Urutan tidak boleh negatif.',
         ];

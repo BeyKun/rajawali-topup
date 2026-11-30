@@ -78,12 +78,20 @@ test('an admin-provisioned outlet checks out with a promo voucher end to end', f
         ->and($outlet->email)->toBeNull()
         ->and($outlet->outletProfile?->outlet_name)->toBe('Konter Budi');
 
-    // 2. Admin intakes a physical voucher (mock Telkomsel check auto-creates the product).
+    // 2. Admin creates a catalog product and intakes a physical voucher.
+    $catalogProduct = Product::factory()->create([
+        'name' => 'Internet 5 Hari',
+        'quota_description' => '4 GB & 3 GB Local Internet',
+        'hpp_price' => 25000,
+        'sell_price' => 25500,
+        'is_active' => true,
+    ]);
+
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
+            'product_id' => $catalogProduct->id,
             'serial_number' => '300338120351',
             'hrn' => '71125613431848001',
-            'sell_price' => 25000,
             'city_ids' => [$this->city->id],
         ])
         ->assertRedirect('/admin/vouchers');

@@ -185,9 +185,7 @@ class OrderService
 
         $order->refresh();
 
-        if ($order->payment_ref_id !== null) {
-            $this->paymentGateway->cancelQrisInvoice($order->payment_ref_id);
-        }
+        $this->paymentGateway->cancelQrisInvoice($order->order_no);
 
         NotifyWhatsAppChannelJob::dispatchFor($order, WhatsAppEvent::Canceled);
         OrderStatusUpdated::dispatch($order, "Pesanan {$order->order_no} dibatalkan");

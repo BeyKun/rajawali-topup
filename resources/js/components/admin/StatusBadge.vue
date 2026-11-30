@@ -42,6 +42,7 @@ const classMap: Record<string, string> = {
     REFUND_PENDING: 'bg-orange-500 text-white hover:bg-orange-500/90',
     EXPIRED: 'text-muted-foreground',
     UNPAID: 'text-muted-foreground',
+    INACTIVE: 'bg-slate-600 text-white hover:bg-slate-600/90',
     ACTIVE: 'bg-emerald-600 text-white hover:bg-emerald-600/90',
 };
 

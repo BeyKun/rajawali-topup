@@ -11,6 +11,7 @@ use App\Models\VoucherOcrLog;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -36,6 +37,8 @@ class ProductController extends Controller
         $stock = $request->string('stock')->toString() ?: null;
 
         $cityIds = $request->user()?->isKabupatenAdmin() ? $request->user()->managedCityIds() : null;
+
+        $defaultMargin = (float) config('voucher.default_margin', 2.0);
 
         $products = Product::query()
             ->forCity($cityIds)
@@ -70,20 +73,29 @@ class ProductController extends Controller
             ->orderBy('id')
             ->paginate(20)
             ->withQueryString()
-            ->through(fn (Product $product): array => [
-                'id' => $product->id,
-                'name' => $product->name,
-                'quota_description' => $product->quota_description,
-                'validity_days' => $product->validity_days,
-                'region' => $product->region,
-                'sell_price' => (float) $product->sell_price,
-                'hpp_price' => (float) $product->hpp_price,
-                'is_active' => $product->is_active,
-                'sort_order' => $product->sort_order,
-                'available_stock' => (int) $product->available_stock,
-                'reserved_stock' => (int) $product->reserved_stock,
-                'total_stock' => (int) $product->total_stock,
-            ]);
+            ->through(function (Product $product) use ($defaultMargin): array {
+                $sellPrice = (float) $product->sell_price;
+                $hppPrice = (float) $product->hpp_price;
+                $marginPercentage = $hppPrice > 0
+                    ? (float) round((($sellPrice - $hppPrice) / $hppPrice) * 100, 2)
+                    : $defaultMargin;
+
+                return [
+                    'id' => $product->id,
+                    'name' => $product->name,
+                    'quota_description' => $product->quota_description,
+                    'validity_days' => $product->validity_days,
+                    'region' => $product->region,
+                    'sell_price' => $sellPrice,
+                    'hpp_price' => $hppPrice,
+                    'margin_percentage' => max(0.0, $marginPercentage),
+                    'is_active' => $product->is_active,
+                    'sort_order' => $product->sort_order,
+                    'available_stock' => (int) $product->available_stock,
+                    'reserved_stock' => (int) $product->reserved_stock,
+                    'total_stock' => (int) $product->total_stock,
+                ];
+            });
 
         $summaryQuery = Product::query()->forCity($cityIds);
 
@@ -126,20 +138,83 @@ class ProductController extends Controller
                     ->count(),
             ],
             'is_super_admin' => $isSuperAdmin,
+            'default_margin' => $defaultMargin,
             'ocr_logs' => $ocrLogs,
         ]);
     }
 
     /**
-     * Update the sell price, availability and ordering of a grouped package.
+     * Create a new catalog package (Super Admin only).
      */
-    public function update(ProductRequest $request, Product $product): RedirectResponse
+    public function store(ProductRequest $request): RedirectResponse
     {
-        $product->update($request->validated());
+        $validated = $request->validated();
+        $hppPrice = (float) $validated['hpp_price'];
+        $marginPercentage = array_key_exists('margin_percentage', $validated) && $validated['margin_percentage'] !== null
+            ? (float) $validated['margin_percentage']
+            : (float) config('voucher.default_margin', 2.0);
+
+        $sellPrice = $marginPercentage > 0
+            ? (float) round($hppPrice * (1 + ($marginPercentage / 100)))
+            : $hppPrice;
+
+        $baseSlug = Str::limit(Str::slug(trim((string) $validated['name'])), 110, '');
+        $slug = ($baseSlug !== '' ? $baseSlug : 'paket').'-'.Str::lower(Str::random(8));
+
+        $product = Product::query()->create([
+            'name' => trim((string) $validated['name']),
+            'slug' => $slug,
+            'quota_description' => trim((string) $validated['quota_description']),
+            'validity_days' => (int) $validated['validity_days'],
+            'region' => isset($validated['region']) && trim((string) $validated['region']) !== ''
+                ? trim((string) $validated['region'])
+                : null,
+            'city_id' => null,
+            'hpp_price' => $hppPrice,
+            'sell_price' => $sellPrice,
+            'is_active' => (bool) $validated['is_active'],
+            'sort_order' => (int) ($validated['sort_order'] ?? 0),
+        ]);
 
         Inertia::flash('toast', [
             'type' => 'success',
-            'message' => "Paket {$product->name} berhasil diperbarui.",
+            'message' => "Katalog paket {$product->name} berhasil ditambahkan.",
+        ]);
+
+        return back();
+    }
+
+    /**
+     * Update a catalog package (Super Admin only).
+     */
+    public function update(ProductRequest $request, Product $product): RedirectResponse
+    {
+        $validated = $request->validated();
+        $hppPrice = (float) $validated['hpp_price'];
+        $marginPercentage = array_key_exists('margin_percentage', $validated) && $validated['margin_percentage'] !== null
+            ? (float) $validated['margin_percentage']
+            : (float) config('voucher.default_margin', 2.0);
+
+        $sellPrice = $marginPercentage > 0
+            ? (float) round($hppPrice * (1 + ($marginPercentage / 100)))
+            : $hppPrice;
+
+        $product->update([
+            'name' => trim((string) $validated['name']),
+            'quota_description' => trim((string) $validated['quota_description']),
+            'validity_days' => (int) $validated['validity_days'],
+            'region' => isset($validated['region']) && trim((string) $validated['region']) !== ''
+                ? trim((string) $validated['region'])
+                : null,
+            'hpp_price' => $hppPrice,
+            'sell_price' => $sellPrice,
+            'is_active' => (bool) $validated['is_active'],
+            'sort_order' => (int) ($validated['sort_order'] ?? $product->sort_order ?? 0),
+        ]);
+
+        Inertia::flash('toast', [
+            'type' => 'success',
+            'message' => "Katalog paket {$product->name} berhasil diperbarui.",
         ]);
 
         return back();

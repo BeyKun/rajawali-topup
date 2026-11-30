@@ -3,10 +3,15 @@ import { useForm, useHttp } from '@inertiajs/vue3';
 import {
     AlertTriangle,
     ArrowLeft,
+    Check,
     CheckCircle2,
+    ChevronDown,
     ScanSearch,
+    Search,
+    X,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { onClickOutside } from '@vueuse/core';
+import { computed, nextTick, ref } from 'vue';
 import Heading from '@/components/Heading.vue';
 import InputError from '@/components/InputError.vue';
 import SearchableCityMultiSelect, {
@@ -16,14 +21,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
-import { formatRupiah, formatThousands, parseThousands } from '@/lib/format';
+import { formatRupiah } from '@/lib/format';
 import {
     cleanDigits,
     formatHrn,
     formatSerialNumber,
     handleFormattedInput,
 } from '@/lib/voucherFormat';
-import type { VoucherCheckResult } from '@/types';
+import type { ProductCatalogOption, VoucherCheckResult } from '@/types';
 
 defineOptions({
     layout: {
@@ -38,35 +43,57 @@ defineOptions({
 const props = defineProps<{
     is_super_admin?: boolean;
     cities?: CityOption[];
-    default_margin?: number;
+    products?: ProductCatalogOption[];
 }>();
 
-const fixedMargin = computed(() => props.default_margin ?? 2);
-
 const form = useForm({
+    product_id: null as number | null,
     serial_number: '',
     hrn: '',
-    sell_price: '',
     city_ids: [] as number[],
 });
 
-const formattedPriceInput = ref('');
+// Searchable Katalog Paket Dropdown
+const isCatalogOpen = ref(false);
+const catalogSelectRef = ref<HTMLElement | null>(null);
+const catalogSearchInputRef = ref<HTMLInputElement | null>(null);
+const catalogSearchQuery = ref('');
 
-function onPriceInput(event: Event): void {
-    const target = event.target as HTMLInputElement;
-    const rawNum = parseThousands(target.value);
-    form.sell_price = rawNum > 0 ? String(rawNum) : '';
-    formattedPriceInput.value = formatThousands(rawNum);
+onClickOutside(catalogSelectRef, () => {
+    isCatalogOpen.value = false;
+});
+
+function toggleCatalogSelect(): void {
+    isCatalogOpen.value = !isCatalogOpen.value;
+    if (isCatalogOpen.value) {
+        catalogSearchQuery.value = '';
+        nextTick(() => {
+            catalogSearchInputRef.value?.focus();
+        });
+    }
 }
 
-const calculatedFinalPrice = computed(() => {
-    const base = Math.max(0, parseFloat(String(form.sell_price)) || 0);
-    return Math.round(base * (1 + fixedMargin.value / 100));
+const filteredProducts = computed(() => {
+    const q = catalogSearchQuery.value.trim().toLowerCase();
+    if (!q) return props.products || [];
+    return (props.products || []).filter((p) => {
+        return (
+            p.name.toLowerCase().includes(q) ||
+            (p.quota_description || '').toLowerCase().includes(q)
+        );
+    });
 });
 
-const formattedFinalPrice = computed(() => {
-    return formatRupiah(calculatedFinalPrice.value);
+const selectedProduct = computed(() => {
+    if (form.product_id === null) return null;
+    return (props.products || []).find((p) => p.id === form.product_id) ?? null;
 });
+
+function selectProduct(product: ProductCatalogOption): void {
+    form.product_id = product.id;
+    form.clearErrors('product_id');
+    isCatalogOpen.value = false;
+}
 
 const checkRequest = useHttp<{ serial_number: string }, VoucherCheckResult>({
     serial_number: '',
@@ -115,9 +142,8 @@ async function checkSerial(): Promise<void> {
 }
 
 function submit(): void {
-    const rawPrice = parseThousands(form.sell_price);
-    if (rawPrice <= 0) {
-        form.setError('sell_price', 'Harga voucher tidak boleh 0 atau kurang.');
+    if (!form.product_id) {
+        form.setError('product_id', 'Katalog paket wajib dipilih.');
         return;
     }
 
@@ -130,7 +156,6 @@ function submit(): void {
         ...data,
         serial_number: cleanDigits(data.serial_number),
         hrn: cleanDigits(data.hrn),
-        sell_price: rawPrice,
     })).post('/admin/vouchers');
 }
 </script>
@@ -145,7 +170,7 @@ function submit(): void {
             </Button>
             <Heading
                 title="Input Voucher Fisik"
-                description="Masukkan serial number dan HRN, lalu validasi ke Telkomsel."
+                description="Pilih katalog paket yang tersedia, lalu masukkan serial number dan HRN."
             />
         </div>
 
@@ -154,8 +179,122 @@ function submit(): void {
                 class="space-y-6 rounded-xl border p-6"
                 @submit.prevent="submit"
             >
+                <!-- Katalog Paket Dropdown (Wajib) -->
                 <div class="grid gap-2">
-                    <Label for="serial_number">Serial Number (12 digit)</Label>
+                    <Label for="catalog_select">
+                        Katalog Paket <span class="text-destructive">*</span>
+                    </Label>
+                    <div ref="catalogSelectRef" class="relative">
+                        <button
+                            id="catalog_select"
+                            type="button"
+                            class="border-input focus-visible:border-ring focus-visible:ring-ring/50 flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs transition-colors focus-visible:ring-[3px] focus-visible:outline-none"
+                            @click="toggleCatalogSelect"
+                        >
+                            <span
+                                class="min-w-0 truncate text-left"
+                                :class="{ 'text-muted-foreground': !selectedProduct }"
+                            >
+                                {{
+                                    selectedProduct
+                                        ? `${selectedProduct.name} — ${formatRupiah(selectedProduct.sell_price ?? 0)}`
+                                        : 'Pilih katalog paket yang tersedia...'
+                                }}
+                            </span>
+                            <ChevronDown
+                                class="size-4 shrink-0 opacity-50 transition-transform"
+                                :class="{ 'rotate-180': isCatalogOpen }"
+                            />
+                        </button>
+
+                        <div
+                            v-if="isCatalogOpen"
+                            class="bg-popover text-popover-foreground absolute z-50 mt-1 max-h-72 w-full rounded-md border shadow-md outline-none animate-in fade-in-0 zoom-in-95"
+                        >
+                            <div class="border-b p-2">
+                                <div class="relative flex items-center">
+                                    <Search class="text-muted-foreground absolute left-2.5 size-4" />
+                                    <input
+                                        ref="catalogSearchInputRef"
+                                        v-model="catalogSearchQuery"
+                                        type="text"
+                                        placeholder="Cari nama paket atau kuota..."
+                                        class="border-input bg-background focus:ring-ring h-8 w-full rounded-md border pl-8 pr-7 text-xs focus:ring-1 focus:outline-none"
+                                    />
+                                    <button
+                                        v-if="catalogSearchQuery"
+                                        type="button"
+                                        class="text-muted-foreground hover:text-foreground absolute right-2"
+                                        @click="catalogSearchQuery = ''"
+                                    >
+                                        <X class="size-3.5" />
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="max-h-56 overflow-y-auto p-1 text-sm">
+                                <div
+                                    v-if="filteredProducts.length === 0"
+                                    class="py-4 text-center text-xs text-muted-foreground"
+                                >
+                                    {{
+                                        (props.products || []).length === 0
+                                            ? 'Belum ada katalog paket aktif. Hubungi Super Admin untuk menambahkan katalog.'
+                                            : `Tidak ada paket yang cocok dengan "${catalogSearchQuery}"`
+                                    }}
+                                </div>
+                                <button
+                                    v-for="product in filteredProducts"
+                                    :key="product.id"
+                                    type="button"
+                                    class="hover:bg-accent hover:text-accent-foreground flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-2 text-left text-sm"
+                                    @click="selectProduct(product)"
+                                >
+                                    <div class="min-w-0 flex-1">
+                                        <div class="truncate font-medium">
+                                            {{ product.name }}
+                                        </div>
+                                        <div class="truncate text-xs text-muted-foreground">
+                                            {{ product.quota_description }}
+                                            <span v-if="product.validity_days">
+                                                • {{ product.validity_days }} hari
+                                            </span>
+                                            • {{ formatRupiah(product.sell_price ?? 0) }}
+                                        </div>
+                                    </div>
+                                    <Check
+                                        v-if="form.product_id === product.id"
+                                        class="size-4 shrink-0 text-primary"
+                                    />
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <InputError :message="form.errors.product_id" />
+
+                    <div
+                        v-if="selectedProduct"
+                        class="rounded-lg border bg-muted/40 p-3 text-xs space-y-1"
+                    >
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-semibold text-foreground">{{ selectedProduct.name }}</span>
+                            <span class="font-semibold text-emerald-600 dark:text-emerald-400">
+                                {{ formatRupiah(selectedProduct.sell_price ?? 0) }}
+                            </span>
+                        </div>
+                        <p class="text-muted-foreground">
+                            {{ selectedProduct.quota_description }}
+                            <span v-if="selectedProduct.validity_days">
+                                ({{ selectedProduct.validity_days }} hari)
+                            </span>
+                        </p>
+                    </div>
+                </div>
+
+                <div class="grid gap-2">
+                    <Label for="serial_number">
+                        Serial Number (12 digit) <span class="text-destructive">*</span>
+                    </Label>
                     <div class="flex gap-2">
                         <Input
                             id="serial_number"
@@ -180,7 +319,9 @@ function submit(): void {
                 </div>
 
                 <div class="grid gap-2">
-                    <Label for="hrn">HRN (17 digit)</Label>
+                    <Label for="hrn">
+                        HRN (17 digit) <span class="text-destructive">*</span>
+                    </Label>
                     <Input
                         id="hrn"
                         :model-value="form.hrn"
@@ -193,34 +334,6 @@ function submit(): void {
                     <p class="text-xs text-muted-foreground">
                         Kode rahasia disimpan terenkripsi dan tidak pernah
                         ditampilkan kembali.
-                    </p>
-                </div>
-
-                <div class="grid gap-2">
-                    <Label for="sell_price">Harga Jual Dasar (Rp)</Label>
-                    <div class="relative">
-                        <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">Rp</span>
-                        <Input
-                            id="sell_price"
-                            :model-value="formattedPriceInput"
-                            inputmode="numeric"
-                            placeholder="0"
-                            class="pl-9"
-                            @input="onPriceInput"
-                        />
-                    </div>
-                    <InputError :message="form.errors.sell_price" />
-                </div>
-
-                <div v-if="Number(form.sell_price) > 0" class="rounded-lg border bg-muted/40 p-3 text-sm">
-                    <div class="flex items-center justify-between">
-                        <span class="text-muted-foreground">Total Harga Jual di Aplikasi Mobile:</span>
-                        <span class="text-base font-semibold text-emerald-600">
-                            {{ formattedFinalPrice }}
-                        </span>
-                    </div>
-                    <p class="mt-0.5 text-xs text-muted-foreground">
-                        Kalkulasi: Rp {{ formatThousands(form.sell_price) }} + {{ fixedMargin }}% margin
                     </p>
                 </div>
 

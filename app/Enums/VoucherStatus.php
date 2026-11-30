@@ -9,4 +9,5 @@ enum VoucherStatus: string
     case Redeemed = 'REDEEMED';
     case Expired = 'EXPIRED';
     case Failed = 'FAILED';
+    case Inactive = 'INACTIVE';
 }

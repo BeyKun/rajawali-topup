@@ -37,6 +37,14 @@ interface MidtransClient
     public function cancel(string $transactionId): void;
 
     /**
+     * Expire a pending Midtrans transaction (Core API `/v2/{id}/expire`).
+     *
+     * Used as a fallback when a payment channel rejects `/cancel` so the
+     * pending invoice is immediately closed at Midtrans.
+     */
+    public function expire(string $transactionId): void;
+
+    /**
      * Refund a settled transaction (Core API `/v2/{id}/refund`).
      *
      * @param  string  $transactionId  Order ID or gateway transaction ID

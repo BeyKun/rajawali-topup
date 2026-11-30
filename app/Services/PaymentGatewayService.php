@@ -87,13 +87,24 @@ class PaymentGatewayService
             $this->midtrans->cancel($transactionId);
 
             return true;
-        } catch (Throwable $exception) {
-            Log::warning('Midtrans QRIS cancellation failed.', [
-                'transaction_id' => $transactionId,
-                'error' => $exception->getMessage(),
+        } catch (Throwable $cancelException) {
+            Log::warning('Midtrans transaction cancel failed; attempting expire fallback.', [
+                'order_or_transaction_id' => $transactionId,
+                'error' => $cancelException->getMessage(),
             ]);
 
-            return false;
+            try {
+                $this->midtrans->expire($transactionId);
+
+                return true;
+            } catch (Throwable $expireException) {
+                Log::warning('Midtrans transaction expire fallback also failed.', [
+                    'order_or_transaction_id' => $transactionId,
+                    'error' => $expireException->getMessage(),
+                ]);
+
+                return false;
+            }
         }
     }
 

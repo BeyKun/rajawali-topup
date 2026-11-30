@@ -15,9 +15,15 @@ beforeEach(function () {
         'hpp_price' => 20000,
         'sell_price' => 20400,
     ]);
+    $this->otherProduct = Product::factory()->create([
+        'name' => 'Paket Khusus 15GB',
+        'quota_description' => '15 GB Kuota Malam',
+        'hpp_price' => 50000,
+        'sell_price' => 51000,
+    ]);
 });
 
-test('super admin can update voucher using serial number as identifier without affecting other vouchers', function () {
+test('super admin can reassign a voucher to another catalog without affecting other vouchers', function () {
     $voucher1 = Voucher::factory()->create([
         'product_id' => $this->product->id,
         'serial_number' => '111122223333',
@@ -31,11 +37,8 @@ test('super admin can update voucher using serial number as identifier without a
 
     $response = $this->actingAs($this->admin)
         ->put("/admin/vouchers/{$voucher1->serial_number}", [
-            'title' => 'Paket Khusus 15GB',
-            'description' => '15 GB Kuota Malam',
+            'product_id' => $this->otherProduct->id,
             'serial_number' => '111122223333',
-            'sell_price' => 50000,
-            'margin_percentage' => 0,
             'status' => 'AVAILABLE',
         ]);
 
@@ -43,17 +46,12 @@ test('super admin can update voucher using serial number as identifier without a
 
     $voucher1->refresh();
     $voucher2->refresh();
-    $this->product->refresh();
 
-    // Voucher 1 should have been moved to a new/resolved product
-    expect($voucher1->product_id)->not->toBe($this->product->id)
+    expect($voucher1->product_id)->toBe($this->otherProduct->id)
         ->and($voucher1->product->name)->toBe('Paket Khusus 15GB')
-        ->and((float) $voucher1->product->sell_price)->toBe(50000.0)
-        ->and($voucher1->product->quota_description)->toBe('15 GB Kuota Malam');
+        ->and((float) $voucher1->product->sell_price)->toBe(51000.0);
 
-    // Voucher 2 and original product MUST remain unchanged!
     expect($voucher2->product_id)->toBe($this->product->id)
-        ->and($voucher2->product->name)->toBe($this->product->name)
         ->and((float) $voucher2->product->sell_price)->toBe(20400.0);
 });
 
@@ -69,10 +67,9 @@ test('updating voucher with new hrn encrypts and saves it', function () {
 
     $response = $this->actingAs($this->admin)
         ->put("/admin/vouchers/{$voucher->id}", [
+            'product_id' => $this->product->id,
             'serial_number' => '111122223333',
             'hrn' => $newHrn,
-            'sell_price' => 20000,
-            'margin_percentage' => 2,
             'status' => 'AVAILABLE',
         ]);
 
@@ -96,9 +93,8 @@ test('super admin can update assigned cities of voucher', function () {
 
     $response = $this->actingAs($this->admin)
         ->put("/admin/vouchers/{$voucher->id}", [
+            'product_id' => $this->product->id,
             'serial_number' => '111122223333',
-            'sell_price' => 20000,
-            'margin_percentage' => 2,
             'status' => 'AVAILABLE',
             'city_ids' => [$city1->id, $city2->id],
         ]);
@@ -129,9 +125,8 @@ test('kabupaten admin cannot edit voucher belonging to another city', function (
 
     $response = $this->actingAs($kabAdmin)
         ->put("/admin/vouchers/{$otherCityVoucher->id}", [
+            'product_id' => $this->product->id,
             'serial_number' => '555566667777',
-            'sell_price' => 20000,
-            'margin_percentage' => 2,
             'status' => 'AVAILABLE',
         ]);
 
@@ -139,7 +134,7 @@ test('kabupaten admin cannot edit voucher belonging to another city', function (
 });
 
 test('edit voucher validates duplicate serial number', function () {
-    $voucher1 = Voucher::factory()->create([
+    Voucher::factory()->create([
         'product_id' => $this->product->id,
         'serial_number' => '111122223333',
     ]);
@@ -150,8 +145,8 @@ test('edit voucher validates duplicate serial number', function () {
 
     $response = $this->actingAs($this->admin)
         ->put("/admin/vouchers/{$voucher2->id}", [
-            'serial_number' => '111122223333', // already taken by voucher1
-            'sell_price' => 20000,
+            'product_id' => $this->product->id,
+            'serial_number' => '111122223333',
             'status' => 'AVAILABLE',
         ]);
 
@@ -167,8 +162,8 @@ test('admin cannot update voucher that has been redeemed', function () {
 
     $response = $this->actingAs($this->admin)
         ->put("/admin/vouchers/{$voucher->id}", [
+            'product_id' => $this->product->id,
             'serial_number' => '111122223333',
-            'sell_price' => 20000,
             'status' => 'AVAILABLE',
         ]);
 

@@ -51,19 +51,19 @@ class VoucherUpdateRequest extends FormRequest
         $voucherId = $voucher instanceof Voucher ? $voucher->id : $voucher;
 
         return [
+            'product_id' => [
+                'required',
+                'integer',
+                Rule::exists('products', 'id')->whereNull('deleted_at'),
+            ],
             'serial_number' => [
                 'required',
                 'string',
                 'digits:12',
                 Rule::unique('vouchers', 'serial_number')->ignore($voucherId),
             ],
-            'product_id' => ['nullable', 'integer', 'exists:products,id'],
-            'title' => ['nullable', 'string', 'max:255'],
-            'description' => ['nullable', 'string', 'max:1000'],
             'hrn' => ['nullable', 'string', 'digits_between:14,20'],
             'status' => ['required', 'string', Rule::enum(VoucherStatus::class)],
-            'sell_price' => ['required', 'numeric', 'gt:0'],
-            'margin_percentage' => ['nullable', 'numeric', 'min:0'],
             'city_ids' => ['nullable', 'array'],
             'city_ids.*' => ['integer', 'exists:cities,id'],
         ];
@@ -77,20 +77,16 @@ class VoucherUpdateRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'product_id.required' => 'Katalog paket wajib dipilih.',
+            'product_id.exists' => 'Katalog paket yang dipilih tidak ditemukan.',
             'serial_number.required' => 'Serial number wajib diisi.',
-            'serial_number.digits' => 'Serial number harus terdiri dari 12 hingga 20 digit angka.',
-            'serial_number.digits_between' => 'Serial number harus terdiri dari 12 hingga 20 digit angka.',
+            'serial_number.digits' => 'Serial number harus terdiri dari 12 digit angka.',
+            'serial_number.digits_between' => 'Serial number harus terdiri dari 12 digit angka.',
             'serial_number.unique' => 'Serial number ini sudah digunakan oleh voucher lain.',
             'hrn.digits' => 'HRN harus terdiri dari 14 hingga 20 digit angka.',
             'hrn.digits_between' => 'HRN harus terdiri dari 14 hingga 20 digit angka.',
             'status.required' => 'Status voucher wajib dipilih.',
             'status.enum' => 'Status voucher tidak valid.',
-            'sell_price.required' => 'Harga wajib diisi.',
-            'sell_price.numeric' => 'Harga harus berupa angka.',
-            'sell_price.gt' => 'Harga voucher tidak boleh 0 atau kurang.',
-            'sell_price.min' => 'Harga voucher tidak boleh 0 atau kurang.',
-            'margin_percentage.numeric' => 'Persentase harga jual harus berupa angka.',
-            'margin_percentage.min' => 'Persentase harga jual tidak boleh negatif.',
             'city_ids.array' => 'Format pilihan wilayah tidak valid.',
             'city_ids.*.exists' => 'Wilayah yang dipilih tidak valid.',
         ];

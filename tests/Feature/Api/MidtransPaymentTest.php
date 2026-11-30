@@ -71,6 +71,11 @@ final class FakeMidtransClient implements MidtransClient
         }
     }
 
+    public function expire(string $transactionId): void
+    {
+        // No-op in payment creation tests.
+    }
+
     public function refund(string $transactionId, int $amount, string $reason): object
     {
         $this->refunds[] = [

@@ -12,19 +12,33 @@ use Inertia\Testing\AssertableInertia;
 
 beforeEach(function () {
     $this->withoutVite();
-    config(['telkomsel.mock' => true]);
+    config([
+        'telkomsel.mock' => true,
+        'telkomsel.gateway_url' => '',
+    ]);
     $this->admin = User::factory()->admin()->create();
     $this->province = Province::create(['code' => '99', 'name' => 'Provinsi Default']);
     $this->city = City::create(['province_id' => $this->province->id, 'province_code' => '99', 'code' => '99.01', 'name' => 'Kota Default']);
+    $this->product = Product::factory()->create([
+        'name' => 'Telkomsel 7GB 5 Hari',
+        'quota_description' => '7 GB Kuota Internet 5 Hari',
+        'validity_days' => 5,
+        'hpp_price' => 25000,
+        'sell_price' => 25500,
+        'is_active' => true,
+    ]);
 });
 
-test('voucher create page renders without a product select', function () {
+test('voucher create page renders with available active products dropdown', function () {
+    Product::factory()->create(['is_active' => false]);
+
     $this->actingAs($this->admin)
         ->get('/admin/vouchers/create')
         ->assertOk()
         ->assertInertia(fn (AssertableInertia $page) => $page
             ->component('admin/vouchers/Create')
-            ->missing('products')
+            ->has('products', 1)
+            ->where('products.0.id', $this->product->id)
         );
 });
 
@@ -43,15 +57,15 @@ test('check endpoint returns a preview without persisting anything', function ()
     expect(Voucher::query()->count())->toBe(0);
 });
 
-test('a valid voucher is stored as available with an encrypted hrn and auto-creates its product', function () {
+test('a valid voucher is stored as available with an encrypted hrn linked to the selected catalog product', function () {
     $serial = '300338120354';
     $hrn = '71125613431848001';
 
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
+            'product_id' => $this->product->id,
             'serial_number' => $serial,
             'hrn' => $hrn,
-            'sell_price' => 25000,
             'city_ids' => [$this->city->id],
         ])
         ->assertRedirect('/admin/vouchers');
@@ -59,14 +73,11 @@ test('a valid voucher is stored as available with an encrypted hrn and auto-crea
     $voucher = Voucher::query()->where('serial_number', $serial)->sole();
 
     expect($voucher->status)->toBe(VoucherStatus::Available)
+        ->and($voucher->product_id)->toBe($this->product->id)
         ->and($voucher->hrn)->toBe($hrn)
         ->and($voucher->created_by)->toBe($this->admin->id);
 
-    $product = Product::query()->findOrFail($voucher->product_id);
-
-    expect((float) $product->sell_price)->toBe(25500.0)
-        ->and($product->is_active)->toBeTrue()
-        ->and($product->region)->not->toBeNull();
+    expect(Product::query()->count())->toBe(1);
 
     $rawHrn = DB::table('vouchers')->where('id', $voucher->id)->value('hrn');
 
@@ -79,9 +90,9 @@ test('a valid 15-digit voucher input is truncated to 12 digits', function () {
 
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
+            'product_id' => $this->product->id,
             'serial_number' => '5007 3033 2927 269',
             'hrn' => '92225 41469 04477 97',
-            'sell_price' => 25000,
             'city_ids' => [$this->city->id],
         ])
         ->assertRedirect('/admin/vouchers');
@@ -94,7 +105,7 @@ test('a valid 15-digit voucher input is truncated to 12 digits', function () {
         ->and($voucher->hrn)->toBe($hrn);
 });
 
-test('two vouchers of the same package share one auto-generated product', function () {
+test('two vouchers assigned to the same catalog share that single product', function () {
     $pairs = [
         ['300338120354', '71125613431848001'],
         ['300338120355', '71125613431848002'],
@@ -103,9 +114,9 @@ test('two vouchers of the same package share one auto-generated product', functi
     foreach ($pairs as [$serial, $hrn]) {
         $this->actingAs($this->admin)
             ->post('/admin/vouchers', [
+                'product_id' => $this->product->id,
                 'serial_number' => $serial,
                 'hrn' => $hrn,
-                'sell_price' => 25000,
                 'city_ids' => [$this->city->id],
             ])
             ->assertRedirect('/admin/vouchers');
@@ -115,14 +126,25 @@ test('two vouchers of the same package share one auto-generated product', functi
         ->and(Voucher::query()->count())->toBe(2);
 });
 
-test('the sell price is required', function () {
+test('the catalog product_id is required and must be active', function () {
+    $inactiveProduct = Product::factory()->create(['is_active' => false]);
+
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
             'serial_number' => '300338120354',
             'hrn' => '71125613431848001',
             'city_ids' => [$this->city->id],
         ])
-        ->assertSessionHasErrors('sell_price');
+        ->assertSessionHasErrors('product_id');
+
+    $this->actingAs($this->admin)
+        ->post('/admin/vouchers', [
+            'product_id' => $inactiveProduct->id,
+            'serial_number' => '300338120354',
+            'hrn' => '71125613431848001',
+            'city_ids' => [$this->city->id],
+        ])
+        ->assertSessionHasErrors('product_id');
 
     expect(Voucher::query()->count())->toBe(0);
 });
@@ -130,9 +152,9 @@ test('the sell price is required', function () {
 test('super admin voucher input requires city_ids', function () {
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
+            'product_id' => $this->product->id,
             'serial_number' => '300338120354',
             'hrn' => '71125613431848001',
-            'sell_price' => 25000,
         ])
         ->assertSessionHasErrors('city_ids');
 
@@ -152,9 +174,9 @@ test('an invalid or used voucher is rejected', function () {
 
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
+            'product_id' => $this->product->id,
             'serial_number' => '300338120999',
             'hrn' => '71125613431848099',
-            'sell_price' => 25000,
             'city_ids' => [$this->city->id],
         ])
         ->assertSessionHasErrors('serial_number');
@@ -163,18 +185,17 @@ test('an invalid or used voucher is rejected', function () {
 });
 
 test('a duplicate serial number is rejected', function () {
-    $product = Product::factory()->create();
-
     Voucher::factory()->create([
-        'product_id' => $product->id,
+        'product_id' => $this->product->id,
         'serial_number' => '300338120354',
     ]);
 
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
+            'product_id' => $this->product->id,
             'serial_number' => '300338120354',
             'hrn' => '71125613431848001',
-            'sell_price' => 25000,
+            'city_ids' => [$this->city->id],
         ])
         ->assertSessionHasErrors('serial_number');
 
@@ -184,23 +205,28 @@ test('a duplicate serial number is rejected', function () {
 test('voucher input validates serial and hrn length', function () {
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
+            'product_id' => $this->product->id,
             'serial_number' => '123',
             'hrn' => '456',
-            'sell_price' => 25000,
+            'city_ids' => [$this->city->id],
         ])
         ->assertSessionHasErrors(['serial_number', 'hrn']);
 });
 
-test('an available voucher can be deleted but a redeemed one cannot', function () {
-    $product = Product::factory()->create();
-
+test('an available or inactive voucher can be deleted but a redeemed one cannot', function () {
     $available = Voucher::factory()->create([
-        'product_id' => $product->id,
+        'product_id' => $this->product->id,
         'status' => VoucherStatus::Available,
     ]);
 
+    $inactive = Voucher::factory()->create([
+        'product_id' => $this->product->id,
+        'status' => VoucherStatus::Inactive,
+        'deactivation_reason' => 'Sudah Digunakan',
+    ]);
+
     $redeemed = Voucher::factory()->create([
-        'product_id' => $product->id,
+        'product_id' => $this->product->id,
         'status' => VoucherStatus::Redeemed,
     ]);
 
@@ -211,15 +237,21 @@ test('an available voucher can be deleted but a redeemed one cannot', function (
     $this->assertDatabaseMissing('vouchers', ['id' => $available->id]);
 
     $this->actingAs($this->admin)
+        ->delete("/admin/vouchers/{$inactive->id}")
+        ->assertRedirect('/admin/vouchers');
+
+    $this->assertDatabaseMissing('vouchers', ['id' => $inactive->id]);
+
+    $this->actingAs($this->admin)
         ->delete("/admin/vouchers/{$redeemed->id}")
         ->assertSessionHasErrors('voucher');
 
     $this->assertDatabaseHas('vouchers', ['id' => $redeemed->id]);
 });
 
-test('super admin sees is_super_admin and cities props on create page', function () {
+test('super admin sees is_super_admin, products, and cities props on create page', function () {
     $province = Province::create(['code' => '32', 'name' => 'Jawa Barat']);
-    $city = City::create(['province_id' => $province->id, 'province_code' => '32', 'code' => '32.01', 'name' => 'Bogor']);
+    City::create(['province_id' => $province->id, 'province_code' => '32', 'code' => '32.01', 'name' => 'Bogor']);
 
     $this->actingAs($this->admin)
         ->get('/admin/vouchers/create')
@@ -228,6 +260,7 @@ test('super admin sees is_super_admin and cities props on create page', function
             ->component('admin/vouchers/Create')
             ->where('is_super_admin', true)
             ->has('cities', 2)
+            ->has('products', 1)
         );
 });
 
@@ -242,9 +275,9 @@ test('super admin can assign multiple cities to a voucher', function () {
 
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
+            'product_id' => $this->product->id,
             'serial_number' => $serial,
             'hrn' => $hrn,
-            'sell_price' => 25000,
             'city_ids' => [$cityA->id, $cityB->id],
         ])
         ->assertRedirect('/admin/vouchers');
@@ -254,49 +287,14 @@ test('super admin can assign multiple cities to a voucher', function () {
     expect($voucher->cities()->count())->toBe(2)
         ->and($voucher->cities->pluck('id')->all())->toEqualCanonicalizing([$cityA->id, $cityB->id]);
 
-    // Available for city A and city B, but not city C
     expect(Voucher::query()->forCity($cityA->id)->count())->toBe(1)
         ->and(Voucher::query()->forCity($cityB->id)->count())->toBe(1)
         ->and(Voucher::query()->forCity($cityC->id)->count())->toBe(0);
 });
 
-test('voucher input applies margin percentage to calculate final mobile sell price and preserves hpp price', function () {
-    $serial = '300338120354';
-    $hrn = '71125613431848001';
-
-    $this->actingAs($this->admin)
-        ->post('/admin/vouchers', [
-            'serial_number' => $serial,
-            'hrn' => $hrn,
-            'sell_price' => 10000,
-            'margin_percentage' => 2,
-            'city_ids' => [$this->city->id],
-        ])
-        ->assertRedirect('/admin/vouchers');
-
-    $voucher = Voucher::query()->where('serial_number', $serial)->sole();
-    $product = Product::query()->findOrFail($voucher->product_id);
-
-    // Base price becomes hpp_price (10,000) and final sell_price becomes 10,200 (+2%)
-    expect((float) $product->hpp_price)->toBe(10000.0)
-        ->and((float) $product->sell_price)->toBe(10200.0);
-});
-
-test('negative margin percentage is rejected by validation', function () {
-    $this->actingAs($this->admin)
-        ->post('/admin/vouchers', [
-            'serial_number' => '300338120354',
-            'hrn' => '71125613431848001',
-            'sell_price' => 10000,
-            'margin_percentage' => -5,
-        ])
-        ->assertSessionHasErrors('margin_percentage');
-});
-
 test('check endpoint returns invalid if voucher serial already exists in database', function () {
-    $product = Product::factory()->create();
     Voucher::factory()->create([
-        'product_id' => $product->id,
+        'product_id' => $this->product->id,
         'serial_number' => '300338120354',
     ]);
 
@@ -313,17 +311,17 @@ test('check endpoint returns invalid if voucher serial already exists in databas
 });
 
 test('store voucher fails validation when serial_number already exists in database', function () {
-    $product = Product::factory()->create();
     Voucher::factory()->create([
-        'product_id' => $product->id,
+        'product_id' => $this->product->id,
         'serial_number' => '300338120354',
     ]);
 
     $this->actingAs($this->admin)
         ->post('/admin/vouchers', [
+            'product_id' => $this->product->id,
             'serial_number' => '300338120354',
             'hrn' => '71125613431848001',
-            'sell_price' => 25000,
+            'city_ids' => [$this->city->id],
         ])
         ->assertSessionHasErrors([
             'serial_number' => 'Voucher dengan nomor seri ini sudah pernah ditambahkan ke inventori.',

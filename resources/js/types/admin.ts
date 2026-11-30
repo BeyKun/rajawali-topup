@@ -20,7 +20,8 @@ export type VoucherStatus =
     | 'RESERVED'
     | 'REDEEMED'
     | 'EXPIRED'
-    | 'FAILED';
+    | 'FAILED'
+    | 'INACTIVE';
 
 export type AdminVoucher = {
     id: number;
@@ -37,6 +38,8 @@ export type AdminVoucher = {
     region: string | null;
     expired_date: string | null;
     redeemed_msisdn: string | null;
+    deactivation_reason?: string | null;
+    deactivated_at?: string | null;
     created_at: string | null;
 };
 
@@ -69,6 +72,7 @@ export type AdminProductRow = {
     region: string | null;
     sell_price: number;
     hpp_price: number;
+    margin_percentage?: number;
     is_active: boolean;
     sort_order: number;
     available_stock: number;
@@ -80,6 +84,7 @@ export type ProductCatalogOption = {
     id: number;
     name: string;
     quota_description: string;
+    validity_days?: number;
     sell_price?: number;
     hpp_price?: number;
 };
@@ -103,12 +108,29 @@ export type AdminOrderRow = {
     created_at: string | null;
 };
 
+export type RefundType = 'ewallet' | 'bank';
+
 export type AdminOrderDetail = {
     id: number;
     order_no: string;
     user: {
+        id: number | null;
         name: string | null;
         email: string | null;
+        phone: string | null;
+        joined_at: string | null;
+        outlet_id: string | null;
+        outlet_name: string | null;
+        whatsapp: string | null;
+        province_name: string | null;
+        city_name: string | null;
+        district_name: string | null;
+        village_name: string | null;
+        address: string | null;
+        refund_type: RefundType | null;
+        refund_provider: string | null;
+        refund_account_number: string | null;
+        refund_account_name: string | null;
     };
     product_name: string | null;
     msisdn: string;

@@ -42,10 +42,15 @@ class VoucherRequest extends FormRequest
         $isSuperAdmin = (bool) $this->user()?->isSuperAdmin();
 
         return [
+            'product_id' => [
+                'required',
+                'integer',
+                Rule::exists('products', 'id')
+                    ->where('is_active', true)
+                    ->whereNull('deleted_at'),
+            ],
             'serial_number' => ['required', 'string', 'digits:12', Rule::unique('vouchers', 'serial_number')],
             'hrn' => ['required', 'string', 'digits_between:14,20'],
-            'sell_price' => ['required', 'numeric', 'gt:0'],
-            'margin_percentage' => ['nullable', 'numeric', 'min:0'],
             'city_ids' => $isSuperAdmin ? ['required', 'array', 'min:1'] : ['nullable', 'array'],
             'city_ids.*' => ['integer', 'exists:cities,id'],
         ];
@@ -59,18 +64,15 @@ class VoucherRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'product_id.required' => 'Katalog paket wajib dipilih.',
+            'product_id.integer' => 'Katalog paket tidak valid.',
+            'product_id.exists' => 'Katalog paket yang dipilih tidak tersedia atau tidak aktif.',
             'serial_number.required' => 'Serial number wajib diisi.',
             'serial_number.digits' => 'Serial number harus terdiri dari 12 digit angka.',
             'serial_number.unique' => 'Voucher dengan nomor seri ini sudah pernah ditambahkan ke inventori.',
             'hrn.required' => 'HRN wajib diisi.',
             'hrn.digits' => 'HRN harus terdiri dari 14 hingga 20 digit angka.',
             'hrn.digits_between' => 'HRN harus terdiri dari 14 hingga 20 digit angka.',
-            'sell_price.required' => 'Harga wajib diisi.',
-            'sell_price.numeric' => 'Harga harus berupa angka.',
-            'sell_price.gt' => 'Harga voucher tidak boleh 0 atau kurang.',
-            'sell_price.min' => 'Harga voucher tidak boleh 0 atau kurang.',
-            'margin_percentage.numeric' => 'Persentase harga jual harus berupa angka.',
-            'margin_percentage.min' => 'Persentase harga jual tidak boleh negatif.',
             'city_ids.required' => 'Wilayah berlaku wajib dipilih minimal satu kabupaten/kota.',
             'city_ids.min' => 'Wilayah berlaku wajib dipilih minimal satu kabupaten/kota.',
             'city_ids.array' => 'Format pilihan wilayah tidak valid.',

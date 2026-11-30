@@ -32,7 +32,7 @@ class ValidateVoucherBatchJob implements ShouldQueue
     public int $timeout = 300;
 
     /**
-     * @param  array<int, array{serial_number: string, hrn: string, sell_price: float, title?: string, description?: string}>  $rows
+     * @param  array<int, array{serial_number: string, hrn: string, sell_price?: float, title?: string, description?: string}>  $rows
      * @param  array<int, int>  $cityIds
      */
     public function __construct(
@@ -43,6 +43,7 @@ class ValidateVoucherBatchJob implements ShouldQueue
         public ?string $batchId = null,
         public ?string $title = null,
         public ?string $description = null,
+        public ?int $productId = null,
     ) {
         $this->batchId ??= (string) Str::uuid();
     }
@@ -77,35 +78,33 @@ class ValidateVoucherBatchJob implements ShouldQueue
             */
 
             try {
-                $basePrice = (float) $row['sell_price'];
-                $sellPrice = $this->marginPercentage !== null && $this->marginPercentage > 0
-                    ? (float) round($basePrice * (1 + ($this->marginPercentage / 100)))
-                    : $basePrice;
+                if ($this->productId !== null) {
+                    $inventory->addVoucher(
+                        $row['serial_number'],
+                        $row['hrn'],
+                        adminId: $this->adminId,
+                        cityIds: $this->cityIds,
+                        validateTelkomsel: false,
+                        productId: $this->productId,
+                    );
+                } else {
+                    $basePrice = (float) ($row['sell_price'] ?? 0);
+                    $sellPrice = $this->marginPercentage !== null && $this->marginPercentage > 0
+                        ? (float) round($basePrice * (1 + ($this->marginPercentage / 100)))
+                        : $basePrice;
 
-                /*
-                // Di-comment out: Cek validasi voucher ke Telkomsel saat upload bulk
-                $inventory->addVoucher(
-                    $row['serial_number'],
-                    $row['hrn'],
-                    $sellPrice,
-                    $this->adminId,
-                    $this->cityIds,
-                    hppPrice: $basePrice,
-                    validateTelkomsel: true,
-                );
-                */
-
-                $inventory->addVoucher(
-                    $row['serial_number'],
-                    $row['hrn'],
-                    $sellPrice,
-                    $this->adminId,
-                    $this->cityIds,
-                    hppPrice: $basePrice,
-                    validateTelkomsel: false,
-                    customTitle: $row['title'] ?? $this->title,
-                    customDescription: $row['description'] ?? $this->description,
-                );
+                    $inventory->addVoucher(
+                        $row['serial_number'],
+                        $row['hrn'],
+                        $sellPrice,
+                        $this->adminId,
+                        $this->cityIds,
+                        hppPrice: $basePrice,
+                        validateTelkomsel: false,
+                        customTitle: $row['title'] ?? $this->title,
+                        customDescription: $row['description'] ?? $this->description,
+                    );
+                }
 
                 $stored++;
             } catch (ValidationException $exception) {

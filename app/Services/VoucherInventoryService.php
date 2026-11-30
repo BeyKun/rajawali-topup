@@ -49,6 +49,7 @@ class VoucherInventoryService
         bool $validateTelkomsel = true,
         ?string $customTitle = null,
         ?string $customDescription = null,
+        ?int $productId = null,
     ): Voucher {
         $serialNumber = trim($serialNumber);
         $hrn = trim($hrn);
@@ -58,25 +59,6 @@ class VoucherInventoryService
                 'serial_number' => "Voucher dengan serial number {$serialNumber} sudah ada di inventori.",
             ]);
         }
-
-        /*
-        // Cek validasi voucher ke Telkomsel ketika upload bulk (di-comment out)
-        $check = $this->telkomsel->checkVoucher($serialNumber);
-
-        if (! $check['is_valid'] || $check['status_code'] !== self::CHECK_STATUS_AVAILABLE) {
-            $msg = is_string($check['status_message'])
-                ? $check['status_message']
-                : (is_array($check['status_message']) ? implode(' ', array_filter($check['status_message'], 'is_string')) : 'Invalid');
-
-            throw ValidationException::withMessages([
-                'serial_number' => sprintf(
-                    'Voucher tidak dapat ditambahkan: %s (kode %d).',
-                    $msg,
-                    (int) $check['status_code'],
-                ),
-            ]);
-        }
-        */
 
         if ($validateTelkomsel) {
             $check = $this->telkomsel->checkVoucher($serialNumber);
@@ -113,7 +95,7 @@ class VoucherInventoryService
             ];
         }
 
-        return DB::transaction(function () use ($check, $serialNumber, $hrn, $sellPrice, $adminId, $cityIds, $hppPrice, $customTitle, $customDescription): Voucher {
+        return DB::transaction(function () use ($check, $serialNumber, $hrn, $sellPrice, $adminId, $cityIds, $hppPrice, $customTitle, $customDescription, $productId): Voucher {
             $effectiveCityIds = array_values(array_unique(array_filter(array_map('intval', $cityIds))));
 
             if (empty($effectiveCityIds)) {
@@ -126,16 +108,18 @@ class VoucherInventoryService
             $primaryCityId = count($effectiveCityIds) === 1 ? $effectiveCityIds[0] : null;
             $productCityId = count($effectiveCityIds) === 1 ? $effectiveCityIds[0] : null;
 
-            $product = $this->resolveProduct($check, $sellPrice, $productCityId, $hppPrice, $customTitle, $customDescription);
+            $product = $productId !== null
+                ? Product::query()->findOrFail($productId)
+                : $this->resolveProduct($check, $sellPrice, $productCityId, $hppPrice, $customTitle, $customDescription);
 
             $voucher = Voucher::query()->create([
                 'product_id' => $product->id,
                 'serial_number' => $check['serial_number'] !== '' ? $check['serial_number'] : $serialNumber,
                 'hrn' => $hrn,
                 'status' => VoucherStatus::Available,
-                'validity' => $check['validity'] !== '' ? $check['validity'] : null,
+                'validity' => $check['validity'] !== '' ? $check['validity'] : (string) $product->validity_days,
                 'expired_date' => $check['expired_date'] !== '' ? $check['expired_date'] : null,
-                'region' => $check['region'] !== '' ? $check['region'] : null,
+                'region' => $check['region'] !== '' ? $check['region'] : $product->region,
                 'city_id' => $primaryCityId,
                 'telkomsel_check_response' => $check['raw'],
                 'created_by' => $adminId,
@@ -150,7 +134,7 @@ class VoucherInventoryService
     }
 
     /**
-     * Delete a voucher, but only while it is still available for sale.
+     * Delete a voucher, but only while it is still available or inactive.
      *
      * @throws ValidationException When the voucher has been reserved, redeemed or failed.
      */
@@ -162,9 +146,9 @@ class VoucherInventoryService
             ]);
         }
 
-        if ($voucher->status !== VoucherStatus::Available) {
+        if (! in_array($voucher->status, [VoucherStatus::Available, VoucherStatus::Inactive], true)) {
             throw ValidationException::withMessages([
-                'voucher' => 'Hanya voucher berstatus TERSEDIA yang dapat dihapus.',
+                'voucher' => 'Hanya voucher berstatus TERSEDIA atau NONAKTIF yang dapat dihapus.',
             ]);
         }
 
