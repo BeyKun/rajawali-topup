@@ -171,7 +171,7 @@ function openEditCatalog(product: AdminProductRow): void {
 function submitCatalog(): void {
     const rawHpp = parseThousands(catalogForm.hpp_price);
     if (rawHpp <= 0) {
-        catalogForm.setError('hpp_price', 'Harga dasar harus lebih dari 0.');
+        catalogForm.setError('hpp_price', 'Harga TP harus lebih dari 0.');
         return;
     }
 
@@ -822,7 +822,7 @@ function formatDateTime(isoString?: string | null): string {
                     >
                         <div class="grid gap-2">
                             <Label for="catalog_hpp">
-                                Harga Dasar / HPP (Rp) <span class="text-destructive">*</span>
+                                Harga TP (Rp) <span class="text-destructive">*</span>
                             </Label>
                             <div class="relative">
                                 <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">Rp</span>
