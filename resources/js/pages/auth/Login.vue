@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { Form, Head } from '@inertiajs/vue3';
+import { ref } from 'vue';
+import AutoCaptchaField from '@/components/AutoCaptchaField.vue';
 import InputError from '@/components/InputError.vue';
 import PasswordInput from '@/components/PasswordInput.vue';
 import TextLink from '@/components/TextLink.vue';
@@ -21,7 +23,11 @@ defineOptions({
 defineProps<{
     status?: string;
     canResetPassword: boolean;
+    captchaEnabled?: boolean;
 }>();
+
+const captchaRef = ref<InstanceType<typeof AutoCaptchaField> | null>(null);
+const captchaPayload = ref('');
 </script>
 
 <template>
@@ -39,6 +45,7 @@ defineProps<{
         :reset-on-success="['password']"
         v-slot="{ errors, processing }"
         class="flex flex-col gap-6"
+        @error="captchaRef?.reset()"
     >
         <div class="grid gap-6">
             <div class="grid gap-2">
@@ -86,11 +93,18 @@ defineProps<{
                 </Label>
             </div>
 
+            <AutoCaptchaField
+                ref="captchaRef"
+                v-model="captchaPayload"
+                :enabled="captchaEnabled ?? true"
+            />
+            <InputError :message="errors.captcha_payload" />
+
             <Button
                 type="submit"
                 class="mt-4 w-full"
                 :tabindex="4"
-                :disabled="processing"
+                :disabled="processing || ((captchaEnabled ?? true) && !captchaPayload)"
                 data-test="login-button"
             >
                 <Spinner v-if="processing" />

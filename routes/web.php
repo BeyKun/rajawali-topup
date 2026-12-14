@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\RegionController;
 use App\Http\Controllers\Admin\TelkomselAreaController;
 use App\Http\Controllers\Admin\VoucherController;
 use App\Http\Controllers\Admin\VoucherOcrController;
+use App\Http\Controllers\CaptchaChallengeController;
 use App\Models\VoucherOcrLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -21,6 +22,10 @@ use Inertia\Inertia;
 Route::get('/', function () {
     return redirect()->route('login');
 })->name('home');
+
+Route::get('/captcha/challenge', CaptchaChallengeController::class)
+    ->middleware('throttle:30,1')
+    ->name('captcha.challenge');
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', function (Request $request) {
