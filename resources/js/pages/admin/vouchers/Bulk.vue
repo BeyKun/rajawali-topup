@@ -794,9 +794,6 @@ function resetAndUploadMore(): void {
                                     </div>
                                     <div class="truncate text-xs text-muted-foreground">
                                         {{ product.quota_description }}
-                                        <span v-if="product.validity_days">
-                                            • {{ product.validity_days }} hari
-                                        </span>
                                         • {{ formatRupiah(product.sell_price ?? 0) }}
                                     </div>
                                 </div>
@@ -825,9 +822,6 @@ function resetAndUploadMore(): void {
                 </div>
                 <p class="text-muted-foreground">
                     {{ selectedProduct.quota_description }}
-                    <span v-if="selectedProduct.validity_days">
-                        ({{ selectedProduct.validity_days }} hari)
-                    </span>
                 </p>
             </div>
 

@@ -97,6 +97,11 @@ const mainNavItems = computed<NavItem[]>(() => {
                 icon: LayoutGrid,
             },
             {
+                title: 'Katalog Paket',
+                href: '/admin/products',
+                icon: Package,
+            },
+            {
                 title: 'Voucher',
                 href: '/admin/vouchers',
                 icon: Ticket,
@@ -120,11 +125,6 @@ const mainNavItems = computed<NavItem[]>(() => {
                       },
                   ]
                 : []),
-            {
-                title: 'Katalog Paket',
-                href: '/admin/products',
-                icon: Package,
-            },
             {
                 title: 'User Outlet',
                 href: '/admin/outlets',

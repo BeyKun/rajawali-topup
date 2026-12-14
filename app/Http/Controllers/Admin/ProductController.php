@@ -161,11 +161,21 @@ class ProductController extends Controller
         $baseSlug = Str::limit(Str::slug(trim((string) $validated['name'])), 110, '');
         $slug = ($baseSlug !== '' ? $baseSlug : 'paket').'-'.Str::lower(Str::random(8));
 
+        $name = trim((string) $validated['name']);
+        $quotaDescription = trim((string) $validated['quota_description']);
+        $validityDays = $this->resolveValidityDays(
+            array_key_exists('validity_days', $validated) && $validated['validity_days'] !== null
+                ? (int) $validated['validity_days']
+                : null,
+            $name,
+            $quotaDescription,
+        );
+
         $product = Product::query()->create([
-            'name' => trim((string) $validated['name']),
+            'name' => $name,
             'slug' => $slug,
-            'quota_description' => trim((string) $validated['quota_description']),
-            'validity_days' => (int) $validated['validity_days'],
+            'quota_description' => $quotaDescription,
+            'validity_days' => $validityDays,
             'region' => isset($validated['region']) && trim((string) $validated['region']) !== ''
                 ? trim((string) $validated['region'])
                 : null,
@@ -199,10 +209,20 @@ class ProductController extends Controller
             ? (float) round($hppPrice * (1 + ($marginPercentage / 100)))
             : $hppPrice;
 
+        $name = trim((string) $validated['name']);
+        $quotaDescription = trim((string) $validated['quota_description']);
+        $validityDays = $this->resolveValidityDays(
+            array_key_exists('validity_days', $validated) && $validated['validity_days'] !== null
+                ? (int) $validated['validity_days']
+                : null,
+            $name,
+            $quotaDescription,
+        );
+
         $product->update([
-            'name' => trim((string) $validated['name']),
-            'quota_description' => trim((string) $validated['quota_description']),
-            'validity_days' => (int) $validated['validity_days'],
+            'name' => $name,
+            'quota_description' => $quotaDescription,
+            'validity_days' => $validityDays,
             'region' => isset($validated['region']) && trim((string) $validated['region']) !== ''
                 ? trim((string) $validated['region'])
                 : null,
@@ -218,6 +238,27 @@ class ProductController extends Controller
         ]);
 
         return back();
+    }
+
+    /**
+     * Resolve validity days from explicit input or by parsing "<N> Hari" from name/description (fallback 0).
+     */
+    private function resolveValidityDays(?int $provided, string $name, string $quotaDescription): int
+    {
+        if ($provided !== null) {
+            return max(0, $provided);
+        }
+
+        foreach ([$name, $quotaDescription] as $text) {
+            if (preg_match('/(\d+)\s*(?:hari|hr|days?)\b/i', $text, $matches) === 1) {
+                $days = (int) $matches[1];
+                if ($days > 0 && $days <= 3650) {
+                    return $days;
+                }
+            }
+        }
+
+        return 0;
     }
 
     /**

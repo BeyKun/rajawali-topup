@@ -156,6 +156,34 @@ test('non-super-admin users cannot create or edit catalog packages', function ()
     $this->actingAs($operator)->put("/admin/products/{$product->id}", $payload)->assertForbidden();
 });
 
+test('super admin can create a catalog without validity_days using auto-parse or fallback 0', function () {
+    $this->actingAs($this->admin)
+        ->post('/admin/products', [
+            'name' => 'Telkomsel 7GB 5 Hari',
+            'quota_description' => '4 GB Nasional, 3 GB Lokal',
+            'hpp_price' => 25000,
+            'is_active' => true,
+        ])
+        ->assertRedirect();
+
+    $parsedProduct = Product::query()->where('name', 'Telkomsel 7GB 5 Hari')->firstOrFail();
+    expect($parsedProduct->validity_days)->toBe(5)
+        ->and((float) $parsedProduct->sell_price)->toBe(25500.0);
+
+    $this->actingAs($this->admin)
+        ->post('/admin/products', [
+            'name' => 'Paket Kuota Flex',
+            'quota_description' => '10 GB Semua Jaringan',
+            'hpp_price' => 30000,
+            'is_active' => true,
+        ])
+        ->assertRedirect();
+
+    $fallbackProduct = Product::query()->where('name', 'Paket Kuota Flex')->firstOrFail();
+    expect($fallbackProduct->validity_days)->toBe(0)
+        ->and((float) $fallbackProduct->sell_price)->toBe(30600.0);
+});
+
 test('updating a package validates its payload', function () {
     $product = Product::factory()->create();
 
@@ -163,7 +191,7 @@ test('updating a package validates its payload', function () {
         ->put("/admin/products/{$product->id}", [
             'name' => '',
             'quota_description' => '',
-            'validity_days' => 0,
+            'validity_days' => -1,
             'hpp_price' => -1,
             'is_active' => true,
             'sort_order' => 0,

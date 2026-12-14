@@ -12,7 +12,6 @@ import {
     Plus,
     Search,
     Trash2,
-    X,
 } from '@lucide/vue';
 import { computed, reactive, ref } from 'vue';
 import Heading from '@/components/Heading.vue';
@@ -102,7 +101,6 @@ const defaultMargin = computed(() => props.default_margin ?? 2);
 const catalogForm = useForm({
     name: '',
     quota_description: '',
-    validity_days: 1,
     region: '',
     hpp_price: '',
     margin_percentage: String(props.default_margin ?? 2),
@@ -143,7 +141,6 @@ function openCreateCatalog(): void {
     catalogForm.clearErrors();
     catalogForm.name = '';
     catalogForm.quota_description = '';
-    catalogForm.validity_days = 1;
     catalogForm.region = '';
     catalogForm.hpp_price = '';
     catalogForm.margin_percentage = String(defaultMargin.value);
@@ -158,7 +155,6 @@ function openEditCatalog(product: AdminProductRow): void {
     catalogForm.clearErrors();
     catalogForm.name = product.name;
     catalogForm.quota_description = product.quota_description;
-    catalogForm.validity_days = product.validity_days;
     catalogForm.region = product.region ?? '';
     const baseHpp = product.hpp_price > 0 ? product.hpp_price : product.sell_price;
     catalogForm.hpp_price = String(baseHpp);
@@ -183,7 +179,6 @@ function submitCatalog(): void {
         ...data,
         hpp_price: rawHpp,
         margin_percentage: Math.max(0, parseFloat(String(data.margin_percentage)) || 0),
-        validity_days: Math.max(1, parseInt(String(data.validity_days), 10) || 1),
         sort_order: Math.max(0, parseInt(String(data.sort_order), 10) || 0),
     }));
 
@@ -221,12 +216,6 @@ function applyFilters(): void {
         },
         { preserveState: true, preserveScroll: true, replace: true },
     );
-}
-
-function resetFilters(): void {
-    filterState.search = '';
-    filterState.stock = 'all';
-    applyFilters();
 }
 
 function stockClass(stock: number): string {
@@ -382,13 +371,9 @@ function formatDateTime(isoString?: string | null): string {
                     </Select>
                 </div>
 
-                <Button type="submit">
+                <Button type="submit" variant="secondary">
                     <Search class="size-4" />
-                    Terapkan
-                </Button>
-                <Button type="button" variant="outline" @click="resetFilters">
-                    <X class="size-4" />
-                    Reset
+                    Cari
                 </Button>
             </form>
 
@@ -398,7 +383,6 @@ function formatDateTime(isoString?: string | null): string {
                         <tr>
                             <th class="px-4 py-3 font-medium">Nama Paket</th>
                             <th class="px-4 py-3 font-medium">Deskripsi Kuota</th>
-                            <th class="px-4 py-3 font-medium">Masa Aktif</th>
                             <th class="px-4 py-3 font-medium">Harga Jual</th>
                             <th class="px-4 py-3 font-medium">Stok Tersedia</th>
                             <th class="px-4 py-3 font-medium">Status</th>
@@ -416,9 +400,6 @@ function formatDateTime(isoString?: string | null): string {
                             </td>
                             <td class="max-w-64 px-4 py-3 text-muted-foreground">
                                 {{ product.quota_description }}
-                            </td>
-                            <td class="px-4 py-3">
-                                {{ product.validity_days }} hari
                             </td>
                             <td class="px-4 py-3 font-medium">
                                 <div>{{ formatRupiah(product.sell_price) }}</div>
@@ -508,7 +489,7 @@ function formatDateTime(isoString?: string | null): string {
                         </tr>
                         <tr v-if="props.products.data.length === 0">
                             <td
-                                colspan="7"
+                                colspan="6"
                                 class="px-4 py-12 text-center text-muted-foreground"
                             >
                                 <Package class="mx-auto mb-2 size-8 opacity-40" />
@@ -833,20 +814,6 @@ function formatDateTime(isoString?: string | null): string {
                             class="border-input focus-visible:ring-ring w-full rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:ring-2 focus-visible:outline-none"
                         ></textarea>
                         <InputError :message="catalogForm.errors.quota_description" />
-                    </div>
-
-                    <div class="grid gap-2">
-                        <Label for="catalog_validity">
-                            Masa Aktif (Hari) <span class="text-destructive">*</span>
-                        </Label>
-                        <Input
-                            id="catalog_validity"
-                            v-model.number="catalogForm.validity_days"
-                            type="number"
-                            min="1"
-                            placeholder="5"
-                        />
-                        <InputError :message="catalogForm.errors.validity_days" />
                     </div>
 
                     <div
