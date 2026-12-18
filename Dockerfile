@@ -58,7 +58,7 @@ RUN npm run build
 # ==============================================================================
 # Stage 3: Production Runtime (PHP 8.4-FPM + Nginx)
 # ==============================================================================
-FROM php:8.4.28-fpm-alpine AS production
+FROM php:8.4.29-fpm-alpine AS production
 
 LABEL maintainer="Rajawali Topup"
 
